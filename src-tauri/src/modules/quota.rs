@@ -222,18 +222,36 @@ async fn fetch_project_id(
                     // `paidTier` represents available upgrade plans (e.g. Google AI Pro/Ultra).
                     let mut subscription_tier = None;
 
-                    if let Some(ref current) = data.current_tier {
-                        let cid = current.id.as_deref().unwrap_or("").to_lowercase();
-                        if cid == "free-tier" {
-                            subscription_tier = Some("Google AI Free".to_string());
-                        } else if cid.contains("ultra") {
+                    // Check `paid_tier` first: Google now returns `currentTier: free-tier` alongside
+                    // `paidTier: g1-pro-tier` (or `ultra`) for active Pro/Trial/Family subscribers.
+                    if let Some(ref paid) = data.paid_tier {
+                        let pid = paid.id.as_deref().unwrap_or("").to_lowercase();
+                        let pname = paid.name.as_deref().unwrap_or("").to_lowercase();
+                        if pid.contains("ultra") {
                             subscription_tier = Some("Google AI Ultra".to_string());
-                        } else if cid == "g1-pro-tier" {
-                            subscription_tier = Some("Google AI Pro".to_string());
-                        } else if cid.contains("enterprise") || cid.contains("standard") {
-                            subscription_tier = Some("Google Cloud Enterprise".to_string());
-                        } else if let Some(ref name) = current.name {
-                            subscription_tier = Some(name.clone());
+                        } else if pid == "g1-pro-tier" || pid.contains("pro") {
+                            if pname.contains("trial") {
+                                subscription_tier = Some("Google AI Pro (Trial)".to_string());
+                            } else {
+                                subscription_tier = Some("Google AI Pro".to_string());
+                            }
+                        }
+                    }
+
+                    if subscription_tier.is_none() {
+                        if let Some(ref current) = data.current_tier {
+                            let cid = current.id.as_deref().unwrap_or("").to_lowercase();
+                            if cid == "free-tier" {
+                                subscription_tier = Some("Google AI Free".to_string());
+                            } else if cid.contains("ultra") {
+                                subscription_tier = Some("Google AI Ultra".to_string());
+                            } else if cid == "g1-pro-tier" {
+                                subscription_tier = Some("Google AI Pro".to_string());
+                            } else if cid.contains("enterprise") || cid.contains("standard") {
+                                subscription_tier = Some("Google Cloud Enterprise".to_string());
+                            } else if let Some(ref name) = current.name {
+                                subscription_tier = Some(name.clone());
+                            }
                         }
                     }
 
@@ -359,10 +377,17 @@ pub async fn fetch_quota_with_cache(
         }
     }
 
-    // Optimization: Skip loadCodeAssist call if project_id is cached to save API quota,
-    // but preserve subscription_tier from existing account record so it is not lost!
+    // Optimization: Skip loadCodeAssist call if project_id is cached AND tier is already Pro/Ultra,
+    // otherwise re-check loadCodeAssist so Free/Trial upgrades or paidTier changes are detected.
+    let should_recheck_tier = existing_tier.is_none()
+        || existing_tier.as_deref() == Some("Google AI Free");
     let (project_id, mut subscription_tier) = if let Some(pid) = cached_project_id {
-        (Some(pid.to_string()), existing_tier.clone())
+        if should_recheck_tier {
+            let (fresh_pid, fresh_tier) = fetch_project_id(access_token, email, account_id).await;
+            (fresh_pid.or_else(|| Some(pid.to_string())), fresh_tier.or_else(|| existing_tier.clone()))
+        } else {
+            (Some(pid.to_string()), existing_tier.clone())
+        }
     } else {
         fetch_project_id(access_token, email, account_id).await
     };
@@ -604,14 +629,22 @@ pub async fn fetch_quota_with_cache(
 
                                         if matches_group {
                                             let prev_pct = model.percentage;
+                                            let prev_reset = model.reset_time.clone();
                                             model.percentage = model.percentage.min(group_pct);
                                             if !bucket.reset_time.is_empty() {
-                                                if model.percentage == 0 {
-                                                    if prev_pct > 0 || model.reset_time.is_empty() || (is_weekly && group_pct == 0) {
+                                                // If this bucket (e.g. weekly) lowered the displayed percentage,
+                                                // sync reset_time to the limiting bucket so weekly % isn't paired with 5h timer.
+                                                if group_pct < prev_pct
+                                                    || model.percentage == 0
+                                                    || prev_reset.is_empty()
+                                                {
+                                                    if model.percentage == 0 {
+                                                        if prev_pct > 0 || prev_reset.is_empty() || (is_weekly && group_pct == 0) {
+                                                            model.reset_time = bucket.reset_time.clone();
+                                                        }
+                                                    } else {
                                                         model.reset_time = bucket.reset_time.clone();
                                                     }
-                                                } else if model.reset_time.is_empty() {
-                                                    model.reset_time = bucket.reset_time.clone();
                                                 }
                                             }
                                         }
@@ -674,11 +707,12 @@ pub async fn fetch_quota_with_cache(
                             {
                                 subscription_tier = Some("Google AI Pro".to_string());
                             }
-                        } else if has_only_flash || !has_any_3p {
-                            // If third-party models are unavailable or blocked and only Flash models are present, ensure it reflects Google AI Free
-                            if subscription_tier.as_deref() != Some("Google AI Ultra") {
-                                subscription_tier = Some("Google AI Free".to_string());
-                            }
+                        } else if (has_only_flash || !has_any_3p)
+                            && !subscription_tier.as_deref().unwrap_or("").starts_with("Google AI Pro")
+                            && subscription_tier.as_deref() != Some("Google AI Ultra")
+                        {
+                            // Only downgrade to Google AI Free if loadCodeAssist did NOT already confirm Pro/Ultra
+                            subscription_tier = Some("Google AI Free".to_string());
                         }
                     }
 

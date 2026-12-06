@@ -227,13 +227,14 @@ export function clusterAccountsByFamily(accounts: Account[]): {
     accountFamilyMap: Map<string, FamilyGroup>;
     familyAccountIdsSet: Set<string>;
 } {
-    if (!accounts || accounts.length === 0) {
-        return {
-            familyGroups: [],
-            accountFamilyMap: new Map(),
-            familyAccountIdsSet: new Set(),
-        };
-    }
+    // Disabled heuristic reset_time clustering: concurrent batch refreshes cause unrelated
+    // accounts to share identical `now + 5h` reset timestamps and falsely group as Family.
+    void accounts;
+    return {
+        familyGroups: [],
+        accountFamilyMap: new Map(),
+        familyAccountIdsSet: new Set(),
+    };
 
     // Disjoint Set Union (Union-Find)
     const parent = new Map<string, string>();
