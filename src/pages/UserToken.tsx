@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus, Trash2, RefreshCw, Copy, Activity, User, Settings, Shield, Clock, Users } from 'lucide-react';
@@ -87,7 +91,7 @@ const UserToken: React.FC = () => {
             return;
         }
 
-        // 验证自定义时间
+        // Validate custom expiration time
         if (newExpiresType === 'custom' && !newCustomExpires) {
             showToast(t('user_token.custom_expires_required') || 'Please select a custom expiration time', 'error');
             return;
@@ -95,7 +99,7 @@ const UserToken: React.FC = () => {
 
         setCreating(true);
         try {
-            // 计算自定义过期时间戳
+            // Calculate custom expiration timestamp
             const customExpiresAt = newExpiresType === 'custom' && newCustomExpires
                 ? Math.floor(new Date(newCustomExpires).getTime() / 1000)
                 : undefined;
@@ -165,7 +169,7 @@ const UserToken: React.FC = () => {
                     username: editUsername,
                     description: editDesc || undefined,
                     max_ips: editMaxIps,
-                    // 使用双层包装: undefined = 不更新, null = 清空, string = 设置值
+                    // Two-layer wrapper: undefined = keep, null = clear, string = set value
                     curfew_start: editCurfewStart === '' ? null : editCurfewStart,
                     curfew_end: editCurfewEnd === '' ? null : editCurfewEnd
                 }
@@ -245,7 +249,7 @@ const UserToken: React.FC = () => {
                     <button
                         onClick={() => loadData()}
                         className={`p-2 hover:bg-gray-100 dark:hover:bg-base-200 rounded-lg transition-colors ${loading ? 'text-blue-500' : 'text-gray-500'}`}
-                        title={t('common.refresh') || 'Refresh'}
+                        title={t('common.refresh', 'Refresh')}
                     >
                         <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
                     </button>
@@ -325,7 +329,7 @@ const UserToken: React.FC = () => {
                             <th className="bg-transparent text-gray-500 font-medium py-4">{t('user_token.usage', { defaultValue: 'Usage' })}</th>
                             <th className="bg-transparent text-gray-500 font-medium py-4">{t('user_token.ip_limit', { defaultValue: 'IP Limit' })}</th>
                             <th className="bg-transparent text-gray-500 font-medium py-4">{t('user_token.created', { defaultValue: 'Created' })}</th>
-                            <th className="bg-transparent text-gray-500 font-medium py-4 text-right">{t('common.actions', { defaultValue: 'Actions' })}</th>
+                            <th className="bg-transparent text-gray-500 font-medium py-4 text-right rtl:text-left">{t('common.actions', { defaultValue: 'Actions' })}</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-50 dark:divide-base-200">
@@ -382,15 +386,15 @@ const UserToken: React.FC = () => {
                                         </div>
                                     </td>
                                     <td>
-                                        <div className="text-xs font-semibold text-gray-700 dark:text-gray-300">{token.total_requests} <span className="text-[10px] font-normal text-gray-400">reqs</span></div>
+                                        <div className="text-xs font-semibold text-gray-700 dark:text-gray-300">{token.total_requests} <span className="text-[10px] font-normal text-gray-400">{t('user_token.reqs', "reqs")}</span></div>
                                         <div className="text-[10px] text-gray-400 mt-0.5">
-                                            {(token.total_tokens_used / 1000).toFixed(1)}k tokens
+                                            {(token.total_tokens_used / 1000).toFixed(1)}{t('user_token.k_tokens', "k tokens")}
                                         </div>
                                     </td>
                                     <td>
                                         {token.max_ips === 0
                                             ? <span className="px-2 py-0.5 bg-gray-100 dark:bg-base-200 text-gray-500 text-[10px] rounded-full">{t('user_token.unlimited', { defaultValue: 'Unlimited' })}</span>
-                                            : <span className="px-2 py-0.5 bg-orange-50 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-medium rounded-full border border-orange-100 dark:border-orange-900/30">{token.max_ips} IPs</span>
+                                            : <span className="px-2 py-0.5 bg-orange-50 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-medium rounded-full border border-orange-100 dark:border-orange-900/30">{token.max_ips} {t('user_token.ips', "IPs")}</span>
                                         }
                                         {token.curfew_start && token.curfew_end && (
                                             <div className="text-[10px] text-gray-400 mt-1.5 flex items-center gap-1 bg-gray-50 dark:bg-base-200 w-fit px-1.5 py-0.5 rounded">
@@ -402,8 +406,8 @@ const UserToken: React.FC = () => {
                                     <td className="text-[10px] text-gray-400 italic">
                                         {formatTime(token.created_at)}
                                     </td>
-                                    <td className="text-right">
-                                        <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <td className="text-right rtl:text-left">
+                                        <div className="flex justify-end rtl:justify-start gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                             <button
                                                 onClick={() => handleEdit(token)}
                                                 className="p-1.5 hover:bg-gray-100 dark:hover:bg-base-200 rounded-lg text-gray-500 hover:text-blue-500 transition-colors"
@@ -553,7 +557,7 @@ const UserToken: React.FC = () => {
                                     value={newCurfewStart}
                                     onChange={e => setNewCurfewStart(e.target.value)}
                                 />
-                                <span className="text-gray-400">to</span>
+                                <span className="text-gray-400">{t('user_token.to', "to")}</span>
                                 <input
                                     type="time"
                                     className="input input-bordered w-full"
@@ -643,7 +647,7 @@ const UserToken: React.FC = () => {
                                     value={editCurfewStart}
                                     onChange={e => setEditCurfewStart(e.target.value)}
                                 />
-                                <span className="text-gray-400">to</span>
+                                <span className="text-gray-400">{t('user_token.to_2', "to")}</span>
                                 <input
                                     type="time"
                                     className="input input-bordered w-full"

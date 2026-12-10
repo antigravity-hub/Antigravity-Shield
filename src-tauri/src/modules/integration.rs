@@ -1,17 +1,21 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use crate::models::Account;
 use crate::modules::{db, device, process, version};
 use std::fs;
 use std::process::Command;
+use std::time::Duration;
 
 pub trait SystemIntegration: Send + Sync {
-    /// 当切换账号时执行的系统层操作（如杀进程、写入文件、注入数据库）
+    /// 当Switch account时执行的系统层操作（如杀进程、写入文件、注入data库）
     async fn on_account_switch(
         &self,
         account: &crate::models::Account,
         target_ide: Option<&str>,
     ) -> Result<(), String>;
 
-    /// 更新系统托盘（如果适用）
+    /// Update: 系统托盘（如果适用）
     fn update_tray(&self);
 
     /// 发送系统通知
@@ -44,6 +48,8 @@ impl SystemIntegration for DesktopIntegration {
                 }
             }
 
+            refresh_ide_daemons();
+
             let is_running = process::is_process_running_by_name("agy");
             let msg = if is_running {
                 format!(
@@ -62,141 +68,60 @@ impl SystemIntegration for DesktopIntegration {
             return Ok(());
         }
 
-        // 0.5. [Two-Way Bridge] Check if IDE Toolkit extension is active & connected for Zero-Reload
-        let is_target_ide = target_ide == Some("ide")
-            || target_ide == Some("code")
-            || target_ide == Some("cursor")
-            || target_ide.is_none();
-        if is_target_ide && crate::modules::ide_scanner::is_toolkit_connected() {
+        // 2. Disambiguate Target: Is this switch targeted for the IDE environment?
+        // If unspecified, safely prioritize "ide" if active IDE is running or default to "ide" to prevent headless platform spawning
+        let resolved_target = match target_ide {
+            Some(t) => t,
+            None => {
+                if process::is_antigravity_running(Some("ide")) {
+                    "ide"
+                } else if process::is_antigravity_running(Some("platform")) {
+                    "platform"
+                } else {
+                    "ide"
+                }
+            }
+        };
+        let is_ide = resolved_target == "ide";
+        let is_proxy_active = crate::modules::antigravity_network_patcher::check_antigravity_proxy_status().is_applied;
+
+        // ====================================================================
+        // TARGET 1: ANTIGRAVITY IDE (Non-disruptive hot-swap, ZERO kill, ZERO restart)
+        // ====================================================================
+        if is_ide {
             crate::modules::logger::log_info(&format!(
-                "[Desktop] IDE Toolkit is connected! Performing Zero-Reload switch via two-way tunnel for: {}",
-                account.email
+                "[Desktop] Executing non-disruptive hot-swap for IDE target: {} (proxy_active={})",
+                account.email, is_proxy_active
             ));
 
-            // A. Dispatch real-time command to IDE extension
-            crate::modules::ide_scanner::push_command(crate::modules::ide_scanner::ToolkitCommand {
-                id: uuid::Uuid::new_v4().to_string(),
-                action: "switch_account".to_string(),
-                account_id: account.id.clone(),
-                email: account.email.clone(),
-                timestamp: chrono::Utc::now().timestamp(),
-            });
+            // A. Deliver switch command to IDE Toolkit extension (if connected)
+            if crate::modules::ide_scanner::is_toolkit_connected() {
+                crate::modules::ide_scanner::push_command(crate::modules::ide_scanner::ToolkitCommand {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    action: "switch_account".to_string(),
+                    account_id: account.id.clone(),
+                    email: account.email.clone(),
+                    timestamp: chrono::Utc::now().timestamp(),
+                });
+                crate::modules::logger::log_info(&format!(
+                    "[Desktop] Dispatched switch_account command to IDE Toolkit extension for {}",
+                    account.email
+                ));
+            }
 
-            // B. Silently update disk state.vscdb and storage.json without killing process
-            let effective_ide = if target_ide.is_none() {
-                Some("ide")
-            } else {
-                target_ide
-            };
-
-            if let Ok(storage_path) = device::get_storage_path(effective_ide) {
+            // B. Sync device profile for IDE (if storage path exists)
+            if let Ok(storage_path) = device::get_storage_path(Some("ide")) {
                 if let Some(ref profile) = account.device_profile {
                     let _ = device::write_profile(&storage_path, profile);
                 }
             }
 
-            if let Ok(db_path) = db::get_db_path(effective_ide) {
-                let _ = db::inject_token(
-                    &db_path,
-                    &account.token.access_token,
-                    &account.token.refresh_token,
-                    account.token.expiry_timestamp,
-                    &account.email,
-                    account.token.is_gcp_tos,
-                    account.token.project_id.as_deref(),
-                    account.token.id_token.as_deref(),
-                    account.token.oauth_client_key.as_deref(),
-                    effective_ide,
-                );
-                if let Some(ref profile) = account.device_profile {
-                    let _ = db::write_service_machine_id(&db_path, &profile.mac_machine_id);
-                }
-            }
-
-            self.show_notification(
-                "Antigravity Shield",
-                &format!("⚡ Switched to {} (Zero-Reload)", account.email),
-            );
-            self.update_tray();
-
-            return Ok(());
-        }
-
-        // 1. Close external running process so file/keyring state can be reloaded cleanly
-        let was_running = process::is_antigravity_running(target_ide);
-        if was_running {
-            crate::modules::logger::log_info(&format!(
-                "[Desktop] Target ({:?}) is currently running. Closing before account injection...",
-                target_ide
-            ));
-            process::close_antigravity(20, target_ide)?;
-        }
-
-        // 2. 智能决策：是否使用最新的系统 Keychain 凭据管理器方式存储 Token
-        let mut is_ide = target_ide == Some("ide");
-
-        // Auto-detect IDE: if the located executable is the IDE, treat as IDE mode
-        if !is_ide {
-            if let Some(exe_path) = process::get_antigravity_executable_path(target_ide) {
-                let path_lower = exe_path.to_string_lossy().to_lowercase();
-                if path_lower.contains("antigravity ide") || path_lower.contains("antigravity-ide")
-                {
-                    is_ide = true;
-                    crate::modules::logger::log_info(
-                        "[Desktop] Auto-detected Antigravity IDE executable, using IDE account switch logic.",
-                    );
-                }
-            }
-        }
-
-        let mut use_keyring = false;
-
-        if !is_ide {
-            // 经典原生版：自动探测版本号
-            match version::get_antigravity_version(target_ide) {
-                Ok(ver) => {
-                    // 如果版本号 >= 2.0.0
-                    if version::compare_version(&ver.short_version, "2.0.0")
-                        != std::cmp::Ordering::Less
-                    {
-                        use_keyring = true;
-                        crate::modules::logger::log_info(&format!(
-                            "[Desktop] Detected Antigravity version {} >= 2.0.0, using system Keyring.",
-                            ver.short_version
-                        ));
-                    } else {
-                        crate::modules::logger::log_info(&format!(
-                            "[Desktop] Detected Antigravity version {} < 2.0.0, falling back to legacy SQLite injection.",
-                            ver.short_version
-                        ));
-                    }
-                }
-                Err(e) => {
-                    // 如果探测失败，为防止对最新版由于没有 storage.json 造成报错阻断，默认作为新凭据注入
-                    use_keyring = true;
-                    crate::modules::logger::log_warn(&format!(
-                        "[Desktop] Failed to detect Antigravity version ({}), defaulting to system Keyring for robustness.",
-                        e
-                    ));
-                }
-            }
-        }
-
-        if use_keyring {
-            // ================== 最新版 Antigravity 原生应用逻辑 (>= 2.0.0) ==================
-            // 2.1 写入系统 Keychain/Keyring
-            write_to_system_keyring(account)?;
-
-            // 2.2 原生应用可能没有 storage.json，但如果有的话，我们也可以尝试安全地写入设备 Profile，以兼容指纹信息
-            if let Ok(storage_path) = device::get_storage_path(target_ide) {
-                if let Some(ref profile) = account.device_profile {
-                    let _ = device::write_profile(&storage_path, profile);
-                }
-            }
-
-            // 2.3 同样更新 SQLite 数据库（如果存在 state.vscdb），以保证双重一致性
-            if let Ok(db_path) = db::get_db_path(target_ide) {
+            // C. Dynamically inject token into IDE SQLite database (state.vscdb)
+            if let Ok(db_path) = db::get_db_path(Some("ide")) {
                 if db_path.exists() {
+                    let backup_path = db_path.with_extension("vscdb.backup");
+                    let _ = fs::copy(&db_path, &backup_path);
+
                     let _ = db::inject_token(
                         &db_path,
                         &account.token.access_token,
@@ -207,82 +132,130 @@ impl SystemIntegration for DesktopIntegration {
                         account.token.project_id.as_deref(),
                         account.token.id_token.as_deref(),
                         account.token.oauth_client_key.as_deref(),
-                        target_ide,
+                        Some("ide"),
                     );
                     if let Some(ref profile) = account.device_profile {
                         let _ = db::write_service_machine_id(&db_path, &profile.mac_machine_id);
                     }
+                    crate::modules::logger::log_info(&format!(
+                        "[Desktop] Token dynamically injected into IDE database: {:?}",
+                        db_path
+                    ));
                 }
             }
-        } else {
-            // ================== 原有 Antigravity 旧版或定制 IDE 逻辑 (< 2.0.0) ==================
-            // 2.1 获取存储路径
-            let storage_path = device::get_storage_path(target_ide)?;
 
-            // 2.2 写入设备 Profile
-            if let Some(ref profile) = account.device_profile {
-                device::write_profile(&storage_path, profile)?;
+            // D. Sync file-based credentials to ~/.gemini/ (oauth_creds.json & google_accounts.json)
+            if let Err(e) = write_to_file_credentials(account) {
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] IDE file credential sync warning: {}",
+                    e
+                ));
             }
 
-            // 2.3 数据库处理与 Token 注入
-            let db_path = db::get_db_path(target_ide)?;
+            // E. Sync token to system credential store/keyring (gemini:antigravity)
+            if let Err(e) = write_to_system_keyring(account) {
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] IDE keyring sync warning: {}",
+                    e
+                ));
+            }
+
+            // E.1 Refresh agy.exe language server daemons via RPC so credentials in RAM are immediately reloaded
+            refresh_ide_daemons();
+
+            // If Antigravity IDE is not currently running, launch it
+            if !process::is_antigravity_running(Some("ide")) {
+                crate::modules::logger::log_info("[Desktop] Antigravity IDE is not running. Launching IDE...");
+                if let Err(e) = process::start_antigravity(Some("ide")) {
+                    crate::modules::logger::log_warn(&format!(
+                        "[Desktop] Auto-launching Antigravity IDE failed: {}",
+                        e
+                    ));
+                }
+            }
+
+            // F. Touch heartbeat so IDE scanner immediately reports new active email
+            crate::modules::ide_scanner::touch_heartbeat(Some("Antigravity IDE"), Some(&account.email));
+
+            // G. Light notification & tray update (ZERO kill, ZERO restart)
+            self.show_notification("Antigravity IDE", &format!("⚡ Switched to {}", account.email));
+            self.update_tray();
+
+            return Ok(());
+        }
+
+        // ====================================================================
+        // TARGET 2: ANTIGRAVITY PLATFORM (Isolated process lifecycle)
+        // ====================================================================
+        let target_platform = Some("platform");
+
+        // 1. Close running platform process if active
+        let was_running = process::is_antigravity_running(target_platform);
+        if was_running {
+            crate::modules::logger::log_info(
+                "[Desktop] Antigravity Platform is currently running. Closing before account injection..."
+            );
+            process::close_antigravity(20, target_platform)?;
+        }
+
+        // 2. Token Injection for Platform
+        // 2.1 Write to system keychain/keyring
+        write_to_system_keyring(account)?;
+
+        // 2.2 Write storage profile for platform
+        if let Ok(storage_path) = device::get_storage_path(target_platform) {
+            if let Some(ref profile) = account.device_profile {
+                let _ = device::write_profile(&storage_path, profile);
+            }
+        }
+
+        // 2.3 Update SQLite database for platform if state.vscdb exists
+        if let Ok(db_path) = db::get_db_path(target_platform) {
             if db_path.exists() {
                 let backup_path = db_path.with_extension("vscdb.backup");
                 let _ = fs::copy(&db_path, &backup_path);
-            }
 
-            db::inject_token(
-                &db_path,
-                &account.token.access_token,
-                &account.token.refresh_token,
-                account.token.expiry_timestamp,
-                &account.email,
-                account.token.is_gcp_tos,
-                account.token.project_id.as_deref(),
-                account.token.id_token.as_deref(),
-                account.token.oauth_client_key.as_deref(),
-                target_ide,
-            )?;
-
-            // 2.4 同步 Service Machine ID 到数据库
-            if let Some(ref profile) = account.device_profile {
-                let _ = db::write_service_machine_id(&db_path, &profile.mac_machine_id);
+                let _ = db::inject_token(
+                    &db_path,
+                    &account.token.access_token,
+                    &account.token.refresh_token,
+                    account.token.expiry_timestamp,
+                    &account.email,
+                    account.token.is_gcp_tos,
+                    account.token.project_id.as_deref(),
+                    account.token.id_token.as_deref(),
+                    account.token.oauth_client_key.as_deref(),
+                    target_platform,
+                );
+                if let Some(ref profile) = account.device_profile {
+                    let _ = db::write_service_machine_id(&db_path, &profile.mac_machine_id);
+                }
             }
         }
 
-        // 3. Restart or start external process
+        // 2.4 Update app_storage.json for platform
+        let _ = db::update_app_storage_email(&account.email, target_platform);
+
+        // 3. Restart Platform only if it was running before and closed
         if was_running {
-            crate::modules::logger::log_info(&format!(
-                "[Desktop] Target ({:?}) was running before switch. Restarting now...",
-                target_ide
-            ));
-            process::start_antigravity(target_ide)?;
+            crate::modules::logger::log_info(
+                "[Desktop] Antigravity Platform was running before switch. Restarting now..."
+            );
+            process::start_antigravity(target_platform)?;
         } else {
-            // If it was not running, try starting it or leave it ready
-            if let Err(e) = process::start_antigravity(target_ide) {
-                crate::modules::logger::log_info(&format!(
-                    "[Desktop] Target ({:?}) was not running and auto-start was skipped: {}",
-                    target_ide, e
-                ));
-            }
+            crate::modules::logger::log_info(
+                "[Desktop] Antigravity Platform was not running. Skipping auto-start."
+            );
         }
 
-        // 4. Send desktop notification
-        let target_title = match target_ide {
-            Some("platform") => "Antigravity Platform",
-            Some("ide") => "Antigravity IDE",
-            Some(other) => other,
-            None => "Antigravity",
-        };
+        // 4. Notification & Tray
         let notif_body = if was_running {
             format!("⚡ Switched to {} (Restarted)", account.email)
         } else {
             format!("⚡ Switched to {}", account.email)
         };
-        self.show_notification(target_title, &notif_body);
-
-        // 5. Update tray
-        let _ = crate::modules::tray::update_tray_menus(&self.app_handle);
+        self.show_notification("Antigravity Platform", &notif_body);
+        self.update_tray();
 
         Ok(())
     }
@@ -365,7 +338,7 @@ pub fn show_os_notification(title: &str, body: &str) {
 
 /// 辅助方法：向宿主操作系统的 Keychain/Credentials Manager 写入 Token
 pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Result<(), String> {
-    // 1. 构建 Token 的 JSON Payload，并将过期时间戳格式化为符合 RFC3339 的带微秒格式
+    // 1. 构建 Token 的 JSON Payload，并将过期时间戳格式化为符合 RFC3339 的带微s格式
     let expiry_datetime = chrono::DateTime::from_timestamp(account.token.expiry_timestamp, 0)
         .unwrap_or_else(|| chrono::Utc::now());
     let expiry_str = expiry_datetime.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
@@ -408,7 +381,7 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
         let full_keyring_value = format!("go-keyring-base64:{}", encoded_payload);
 
         // 2.1 macOS Keychain Access
-        // 删除旧的
+        // Delete: 旧的
         let _ = Command::new("security")
             .args([
                 "delete-generic-password",
@@ -419,7 +392,7 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
             ])
             .output();
 
-        // 写入新的 (-A 参数允许所有本地应用免密码、无感直接读取凭据)
+        // 写入新的 (-A 参数允许所有本地应用免密码、none感直接读取凭据)
         let output = Command::new("security")
             .args([
                 "add-generic-password",
@@ -587,7 +560,7 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
         "[Desktop] Successfully wrote token to system credential store.",
     );
 
-    // 同步写入 ~/.gemini/ 目录下的文件凭据，兼容 SSH 会话、容器环境和无 Keyring/D-Bus 场景
+    // Synchronize写入 ~/.gemini/ 目录下的文件凭据，兼容 SSH 会话、容器环境和none Keyring/D-Bus 场景
     if let Err(e) = write_to_file_credentials(account) {
         crate::modules::logger::log_warn(&format!(
             "[Desktop] File credential sync warning: {}",
@@ -599,7 +572,7 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
 }
 
 /// 辅助方法：同步写入本地文件凭据 (~/.gemini/oauth_creds.json 以及 ~/.gemini/google_accounts.json)
-/// 用于在 SSH 会话、容器环境或无系统 Keyring / D-Bus 的场景下保障 CLI/工具的凭据兼容性
+/// 用于在 SSH 会话、容器环境或none系统 Keyring / D-Bus 的场景下保障 CLI/工具的凭据兼容性
 pub(crate) fn write_to_file_credentials(account: &crate::models::Account) -> Result<(), String> {
     let home = match dirs::home_dir() {
         Some(h) => h,
@@ -688,6 +661,125 @@ pub(crate) fn write_to_file_credentials(account: &crate::models::Account) -> Res
     ));
 
     Ok(())
+}
+
+/// Helper: Send /Restart RPC to active agy.exe language server daemons
+/// or safely terminate/restart stale daemons to ensure credentials are not cached in RAM.
+pub(crate) fn refresh_ide_daemons() {
+    let home = match dirs::home_dir() {
+        Some(h) => h,
+        None => return,
+    };
+    let daemon_dir = home.join(".gemini").join("antigravity").join("daemon");
+    if !daemon_dir.exists() {
+        return;
+    }
+
+    let entries = match std::fs::read_dir(&daemon_dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    #[derive(serde::Deserialize)]
+    struct HubDiscovery {
+        pid: Option<u32>,
+        #[serde(rename = "httpPort")]
+        http_port: Option<u16>,
+        #[serde(rename = "csrfToken")]
+        csrf_token: Option<String>,
+    }
+
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(2000))
+        .build()
+        .ok();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if filename.starts_with("hub_") && filename.ends_with(".json") {
+                let content = match std::fs::read_to_string(&path) {
+                    Ok(c) => c,
+                    Err(_) => continue,
+                };
+
+                let hub_data: HubDiscovery = match serde_json::from_str(&content) {
+                    Ok(d) => d,
+                    Err(_) => continue,
+                };
+
+                if let Some(pid_val) = hub_data.pid {
+                    let pid_sys = sysinfo::Pid::from_u32(pid_val);
+                    if let Some(proc) = system.process(pid_sys) {
+                        let proc_name = proc.name().to_string_lossy().to_lowercase();
+                        let is_agy = proc_name.contains("agy") || proc_name.contains("language_server");
+
+                        if is_agy {
+                            let mut rpc_success = false;
+                            if let (Some(ref cli), Some(port), Some(ref token)) = (&client, hub_data.http_port, &hub_data.csrf_token) {
+                                let connect_url = format!("http://127.0.0.1:{}/exa.language_server_pb.LanguageServerService/Restart", port);
+                                let restart_url = format!("http://127.0.0.1:{}/Restart", port);
+
+                                crate::modules::logger::log_info(&format!(
+                                    "[Desktop] Sending /Restart RPC to agy.exe hub (PID: {}, Port: {})",
+                                    pid_val, port
+                                ));
+
+                                // Try Connect-RPC / LanguageServerService/Restart first
+                                if let Ok(resp) = cli.post(&connect_url)
+                                    .header("Content-Type", "application/json")
+                                    .header("x-codeium-csrf-token", token)
+                                    .body("{}")
+                                    .send()
+                                {
+                                    if resp.status().is_success() {
+                                        rpc_success = true;
+                                        crate::modules::logger::log_info(&format!(
+                                            "[Desktop] agy.exe (PID: {}) gracefully acknowledged LanguageServerService/Restart",
+                                            pid_val
+                                        ));
+                                    }
+                                }
+
+                                if !rpc_success {
+                                    if let Ok(resp) = cli.post(&restart_url)
+                                        .header("Content-Type", "application/json")
+                                        .header("x-codeium-csrf-token", token)
+                                        .body("{}")
+                                        .send()
+                                    {
+                                        if resp.status().is_success() {
+                                            rpc_success = true;
+                                            crate::modules::logger::log_info(&format!(
+                                                "[Desktop] agy.exe (PID: {}) acknowledged /Restart RPC",
+                                                pid_val
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+
+                            // If RPC didn't succeed, fallback to safe termination so stale tokens don't remain in RAM
+                            if !rpc_success {
+                                crate::modules::logger::log_warn(&format!(
+                                    "[Desktop] RPC signal unavailable for agy.exe (PID: {}). Safely restarting daemon...",
+                                    pid_val
+                                ));
+                                let _ = proc.kill();
+                            }
+                        }
+                    } else {
+                        // Stale discovery file from dead process: clean it up
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// 辅助方法：从宿主操作系统的 Keychain/Credentials Manager 读取 Token
@@ -832,7 +924,7 @@ fn parse_keyring_payload(payload_str: &str) -> Result<crate::modules::migration:
     })
 }
 
-/// Headless/Docker 实现：仅执行数据层操作，忽略 UI 和进程控制
+/// Headless/Docker 实现：仅执行data层操作，忽略 UI 和进程控制
 pub struct HeadlessIntegration;
 
 impl SystemIntegration for HeadlessIntegration {
@@ -853,7 +945,7 @@ impl SystemIntegration for HeadlessIntegration {
             account.email
         ));
         // Docker 模式下通常不直接控制宿主机的 VS Code 进程
-        // 如果需要同步配置 to 某个 volume，可以在此处添加逻辑
+        // If 需要同步config to 某个 volume，可以在此处add逻辑
         Ok(())
     }
 

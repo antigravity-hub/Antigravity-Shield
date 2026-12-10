@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { create } from 'zustand';
 import { request as invoke } from '../utils/request';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
@@ -160,7 +164,7 @@ export const useDebugConsole = create<DebugConsoleState>((set, get) => ({
     setAutoScroll: (enabled: boolean) => set({ autoScroll: enabled }),
 
     startListening: async () => {
-        // Web 模式下不支持 Tauri 事件监听，跳过
+        // Tauri events not supported in web mode; skip
         if (!isTauri()) return;
 
         const { unlistenFn } = get();

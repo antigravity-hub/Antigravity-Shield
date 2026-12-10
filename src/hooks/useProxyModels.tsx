@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { useMemo, useEffect, useState } from 'react';
 import { MODEL_CONFIG } from '../config/modelConfig';
 import { useAccountStore } from '../stores/useAccountStore';
@@ -12,17 +16,16 @@ export interface CanonicalFamilyDto {
 
 const ALIAS_TO_CANONICAL: Record<string, { id: string; name: string; group: string }> = {
     // Gemini 4
+    'gemini-4-argon': { id: 'gemini-4-argon', name: 'Gemini 4 Argon', group: 'Gemini 4' },
+    'gemini-4-argon-high': { id: 'gemini-4-argon-high', name: 'Gemini 4 Argon High', group: 'Gemini 4' },
+    'gemini-4-argon-medium': { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon Medium', group: 'Gemini 4' },
+    'gemini-4-argon-low': { id: 'gemini-4-argon-low', name: 'Gemini 4 Argon Low', group: 'Gemini 4' },
     'gemini-4-flash': { id: 'gemini-4-flash', name: 'Gemini 4 Flash', group: 'Gemini 4' },
     'gemini-4.0-flash': { id: 'gemini-4-flash', name: 'Gemini 4 Flash', group: 'Gemini 4' },
     'gemini-4-flash-high': { id: 'gemini-4-flash', name: 'Gemini 4 Flash', group: 'Gemini 4' },
     'gemini-4-flash-medium': { id: 'gemini-4-flash', name: 'Gemini 4 Flash', group: 'Gemini 4' },
     'gemini-4-flash-low': { id: 'gemini-4-flash', name: 'Gemini 4 Flash', group: 'Gemini 4' },
     'gemini-4-flash-thinking': { id: 'gemini-4-flash', name: 'Gemini 4 Flash (Thinking)', group: 'Gemini 4' },
-    'gemini-4-pro': { id: 'gemini-4-pro', name: 'Gemini 4 Pro', group: 'Gemini 4' },
-    'gemini-4.0-pro': { id: 'gemini-4-pro', name: 'Gemini 4 Pro', group: 'Gemini 4' },
-    'gemini-4-pro-high': { id: 'gemini-4-pro', name: 'Gemini 4 Pro', group: 'Gemini 4' },
-    'gemini-4-pro-low': { id: 'gemini-4-pro', name: 'Gemini 4 Pro', group: 'Gemini 4' },
-    'gemini-4-pro-thinking': { id: 'gemini-4-pro', name: 'Gemini 4 Pro (Thinking)', group: 'Gemini 4' },
 
     // Gemini 3
     'gemini-3.8-flash': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
@@ -40,13 +43,15 @@ const ALIAS_TO_CANONICAL: Record<string, { id: string; name: string; group: stri
     'gemini-3.6-flash-medium': { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', group: 'Gemini 3' },
     'gemini-3.6-flash-low': { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', group: 'Gemini 3' },
     'gemini-3.6-flash-tiered': { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', group: 'Gemini 3' },
-    'gemini-3.5-flash': { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', group: 'Gemini 3' },
-    'gemini-3.5-flash-high': { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', group: 'Gemini 3' },
-    'gemini-3.5-flash-medium': { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', group: 'Gemini 3' },
-    'gemini-3.5-flash-low': { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', group: 'Gemini 3' },
-    'gemini-3.5-flash-extra-low': { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', group: 'Gemini 3' },
-    'gemini-3-flash-agent': { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', group: 'Gemini 3' },
-    'gemini-3-flash': { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', group: 'Gemini 3' },
+    // Deprecated 3.5 family automatically aliased to 3.8 Flash
+    'gemini-3.5-flash': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
+    'gemini-3.5-flash-high': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
+    'gemini-3.5-flash-medium': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
+    'gemini-3.5-flash-low': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
+    'gemini-3.5-flash-extra-low': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
+    'gemini-3.5-flash-lite': { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', group: 'Gemini 3' },
+    'gemini-3-flash-agent': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
+    'gemini-3-flash': { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', group: 'Gemini 3' },
     'gemini-3.1-pro': { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', group: 'Gemini 3' },
     'gemini-3.1-pro-high': { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', group: 'Gemini 3' },
     'gemini-3.1-pro-low': { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', group: 'Gemini 3' },
@@ -152,7 +157,7 @@ export const useProxyModels = () => {
             const group = mapped ? mapped.group : (config.group || 'Other');
 
             // Skip legacy marketing adjective labels
-            if (['Melhor Raciocínio', 'Visualização Flash', 'Geração de Imagem (1:1)', 'Alto Desempenho', '最高推理', '快速响应'].includes(canonicalName)) {
+            if (['Melhor Raciocínio', 'Visualização Flash', 'Geração de Imagem (1:1)', 'Alto Desempenho', '最高推理', '快速response'].includes(canonicalName)) {
                 continue;
             }
 

@@ -1,3 +1,7 @@
+﻿/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { create } from 'zustand';
 import { Account } from '../types/account';
 import * as accountService from '../services/accountService';
@@ -27,11 +31,12 @@ interface AccountState {
     switchAccount: (accountId: string, targetIde?: string) => Promise<void>;
     refreshQuota: (accountId: string) => Promise<void>;
     clearAccountValidation: (accountId: string) => Promise<void>;
+    recheckAccount: (accountId: string) => Promise<accountService.RecheckResult>;
     refreshActiveAccountQuota: () => Promise<void>;
     refreshAllQuotas: (silent?: boolean) => Promise<accountService.RefreshStats>;
     reorderAccounts: (accountIds: string[]) => Promise<void>;
 
-    // 新增 actions
+    // Additional actions
     startOAuthLogin: () => Promise<void>;
     completeOAuthLogin: () => Promise<void>;
     cancelOAuthLogin: () => Promise<void>;
@@ -253,6 +258,17 @@ export const useAccountStore = create<AccountState>((set, get) => ({
         }
     },
 
+    recheckAccount: async (accountId: string) => {
+        try {
+            const res = await accountService.recheckAccount(accountId);
+            await get().fetchAccounts();
+            return res;
+        } catch (error) {
+            set({ error: String(error) });
+            throw error;
+        }
+    },
+
     clearAccountValidation: async (accountId: string) => {
         try {
             await accountService.clearAccountValidation(accountId);
@@ -317,31 +333,31 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     },
 
     /**
-     * 重新排序账号列表
-     * 采用乐观更新策略：先更新本地状态再调用后端持久化，以提供流畅的拖拽体验
+     * Reorder account list
+     * Optimistic update strategy: update local state first then persist to backend for smooth UX
      */
     reorderAccounts: async (accountIds: string[]) => {
         const { accounts } = get();
 
-        // 创建 ID 到账号的映射
+        // Create map of account ID to account object
         const accountMap = new Map(accounts.map(acc => [acc.id, acc]));
 
-        // 按新顺序重建账号数组
+        // Reconstruct accounts array in new order
         const reorderedAccounts = accountIds
             .map(id => accountMap.get(id))
             .filter((acc): acc is Account => acc !== undefined);
 
-        // 添加未在新顺序中的账号（保持原有顺序）
+        // Append any accounts not in new order (preserve original order)
         const remainingAccounts = accounts.filter(acc => !accountIds.includes(acc.id));
         const finalAccounts = [...reorderedAccounts, ...remainingAccounts];
 
-        // 乐观更新本地状态
+        // Optimistically update local state
         set({ accounts: finalAccounts });
 
         try {
             await accountService.reorderAccounts(accountIds);
         } catch (error) {
-            // 后端失败时回滚到原始顺序
+            // Roll back to previous order if backend persistence fails
             console.error('[AccountStore] Reorder accounts failed:', error);
             set({ accounts });
             throw error;
@@ -483,7 +499,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     updateAccountLabel: async (accountId: string, label: string) => {
         try {
             await accountService.updateAccountLabel(accountId, label);
-            // 乐观更新本地状态
+            // Optimistically update local state
             const { accounts } = get();
             const updatedAccounts = accounts.map(acc =>
                 acc.id === accountId ? { ...acc, custom_label: label || undefined } : acc

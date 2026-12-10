@@ -1,7 +1,12 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { request as invoke } from '../../utils/request';
 import { Trash2, AlertCircle, Plus, Search, X } from 'lucide-react';
+import { showToast } from '../common/ToastContainer';
 
 interface IpBlacklistEntry {
     ip_pattern: string;
@@ -71,24 +76,24 @@ export const BlacklistManager: React.FC<Props> = ({ refreshKey }) => {
             console.error('Failed to add to blacklist', e);
             const errorMsg = String(e);
             if (errorMsg.includes('UNIQUE constraint')) {
-                alert(t('security.blacklist.error_duplicate') || 'This IP is already in the blacklist');
+                showToast(t('security.blacklist.error_duplicate') || 'This IP is already in the blacklist', 'error');
             } else if (errorMsg.includes('Invalid IP pattern')) {
-                alert(t('security.blacklist.error_invalid_ip') || 'Invalid IP format. Please use IP address or CIDR notation (e.g., 192.168.1.0/24)');
+                showToast(t('security.blacklist.error_invalid_ip') || 'Invalid IP format. Please use IP address or CIDR notation (e.g., 192.168.1.0/24)', 'error');
             } else {
-                alert(t('security.blacklist.error_add_failed') || 'Failed to add IP: ' + e);
+                showToast((t('security.blacklist.error_add_failed') || 'Failed to add IP: ') + e, 'error');
             }
         }
     };
 
     const handleRemove = async (ipPattern: string) => {
-        // 乐观更新：立即从UI中移除
+        // 乐观update：立即从UI中移除
         setEntries(prev => prev.filter(e => e.ip_pattern !== ipPattern));
 
         try {
             await invoke('remove_ip_from_blacklist', { ipPattern: ipPattern });
         } catch (e) {
             console.error('Failed to remove from blacklist', e);
-            // 如果删除失败，重新加载数据恢复UI
+            // If deletefailed，重新加载data恢复UI
             loadBlacklist();
         }
     };

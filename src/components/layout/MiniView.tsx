@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { useEffect, useState, useRef } from 'react';
 import { Maximize2, Clock, ShieldAlert, Tag, Activity, Sparkles, Check, X } from 'lucide-react';
 import { useViewStore } from '../../stores/useViewStore';
@@ -229,13 +233,13 @@ export default function MiniView() {
             : (model.reset_time ? `R: ${formatTimeRemaining(model.reset_time, t('common.ready', 'Ready'))}` : t('common.unknown'));
 
         const getStatusColor = (p: number) => {
-            if (p >= 50) return 'text-[#93B93B]';
+            if (p >= 50) return 'text-[#93e9be]';
             if (p >= 20) return 'text-amber-500';
             return 'text-rose-500';
         };
 
         const getBarColor = (p: number) => {
-            if (p >= 50) return colorClass === 'cyan' ? 'bg-gradient-to-r from-cyan-400 to-[#93B93B]' : 'bg-gradient-to-r from-emerald-400 to-[#93B93B]';
+            if (p >= 50) return colorClass === 'cyan' ? 'bg-gradient-to-r from-cyan-400 to-[#93e9be]' : 'bg-gradient-to-r from-emerald-400 to-[#93e9be]';
             if (p >= 20) return colorClass === 'cyan' ? 'bg-gradient-to-r from-orange-400 to-amber-500' : 'bg-gradient-to-r from-amber-400 to-amber-500';
             return 'bg-gradient-to-r from-rose-400 to-rose-500';
         };
@@ -250,7 +254,7 @@ export default function MiniView() {
                 <div className="flex justify-between items-baseline">
                     <span className="text-xs font-medium text-gray-600 dark:text-gray-400">{displayName}</span>
                     <div className="flex items-center gap-2">
-                        <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono">
+                        <span className="text-[10px] text-emerald-700 dark:text-[#93e9be] font-mono">
                             {resetDisplay}
                         </span>
                         <span className={clsx("text-xs font-bold font-mono", getStatusColor(percentage))}>
@@ -275,7 +279,7 @@ export default function MiniView() {
             ref={containerRef}
             onMouseDown={handleSurfaceMouseDown}
             data-tauri-drag-region
-            className="w-full h-full flex flex-col bg-white/95 dark:bg-[#111622]/95 backdrop-blur-md border border-gray-200/60 dark:border-white/10 rounded-xl overflow-hidden shadow-2xl select-none relative cursor-grab active:cursor-grabbing"
+            className="w-full h-full flex flex-col bg-white/95 dark:bg-[#0c1611]/95 backdrop-blur-md border border-gray-200/60 dark:border-white/10 rounded-xl overflow-hidden shadow-2xl select-none relative cursor-grab active:cursor-grabbing"
         >
             {/* 1. ULTRA-COMPACT / MICRO RING MODE (width < 155 or height < 115) */}
             {isMicro && (
@@ -306,13 +310,13 @@ export default function MiniView() {
                         </button>
                     </div>
 
-                    {/* Circular Rings in Theme Color #93B93B with adaptive sizing */}
+                    {/* Circular Rings in Theme Color #93e9be with adaptive sizing */}
                     <div className="flex items-center justify-center gap-2" data-tauri-drag-region>
                         <CircularProgressRing
                             percentage={geminiPercentage}
                             size={microRingSize}
                             strokeWidth={microStrokeWidth}
-                            color="#93B93B"
+                            color="#93e9be"
                             title={`Gemini: ${geminiPercentage}%`}
                             showTooltip={shouldShowRingTooltip}
                         >
@@ -324,7 +328,7 @@ export default function MiniView() {
                                 percentage={claudePercentage}
                                 size={microRingSize}
                                 strokeWidth={microStrokeWidth}
-                                color="#93B93B"
+                                color="#93e9be"
                                 title={`Claude: ${claudePercentage}%`}
                                 showTooltip={shouldShowRingTooltip}
                             >
@@ -344,9 +348,9 @@ export default function MiniView() {
                     {/* Compact Header */}
                     <div className="flex items-center justify-between" data-tauri-drag-region>
                         <div className="flex items-center gap-1.5 overflow-hidden" data-tauri-drag-region>
-                            <div className="w-2 h-2 rounded-full bg-[#93B93B] shadow-[0_0_6px_#93B93B] animate-pulse shrink-0" />
+                            <div className="w-2 h-2 rounded-full bg-[#93e9be] shadow-[0_0_6px_#93e9be] animate-pulse shrink-0" />
                             <span className="text-xs font-semibold text-gray-800 dark:text-gray-200 truncate max-w-[120px]" title={currentAccount?.email}>
-                                {currentAccount?.email?.split('@')[0] || 'No Account'}
+                                {currentAccount?.email?.split('@')[0] || t('common.no_account', 'No Account')}
                             </span>
                         </div>
                         <div className="flex items-center gap-1 shrink-0" data-no-drag="true">
@@ -378,11 +382,11 @@ export default function MiniView() {
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                                 {geminiResetFormatted && (
-                                    <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono shrink-0">
+                                    <span className="text-[10px] text-emerald-700 dark:text-[#93e9be] font-mono shrink-0">
                                         R: {geminiResetFormatted}
                                     </span>
                                 )}
-                                <span className={clsx("text-xs font-bold font-mono shrink-0", geminiPercentage >= 50 ? "text-[#93B93B]" : geminiPercentage >= 20 ? "text-amber-500" : "text-rose-500")}>
+                                <span className={clsx("text-xs font-bold font-mono shrink-0", geminiPercentage >= 50 ? "text-[#93e9be]" : geminiPercentage >= 20 ? "text-amber-500" : "text-rose-500")}>
                                     {geminiPercentage}%
                                 </span>
                             </div>
@@ -396,11 +400,11 @@ export default function MiniView() {
                                 </div>
                                 <div className="flex items-center gap-2 shrink-0">
                                     {claudeResetFormatted && (
-                                        <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono shrink-0">
+                                        <span className="text-[10px] text-emerald-700 dark:text-[#93e9be] font-mono shrink-0">
                                             R: {claudeResetFormatted}
                                         </span>
                                     )}
-                                    <span className={clsx("text-xs font-bold font-mono shrink-0", claudePercentage >= 50 ? "text-[#93B93B]" : claudePercentage >= 20 ? "text-amber-500" : "text-rose-500")}>
+                                    <span className={clsx("text-xs font-bold font-mono shrink-0", claudePercentage >= 50 ? "text-[#93e9be]" : claudePercentage >= 20 ? "text-amber-500" : "text-rose-500")}>
                                         {claudePercentage}%
                                     </span>
                                 </div>
@@ -422,9 +426,9 @@ export default function MiniView() {
                             className="flex items-center gap-2 text-xs font-semibold text-gray-900 dark:text-white overflow-hidden"
                             data-tauri-drag-region
                         >
-                            <div className="w-2 h-2 rounded-full bg-[#93B93B] shadow-[0_0_8px_#93B93B] animate-pulse shrink-0" />
+                            <div className="w-2 h-2 rounded-full bg-[#93e9be] shadow-[0_0_8px_#93e9be] animate-pulse shrink-0" />
                             <span className="truncate" title={currentAccount?.email}>
-                                {currentAccount?.email?.split('@')[0] || 'No Account'}
+                                {currentAccount?.email?.split('@')[0] || t('common.no_account', 'No Account')}
                             </span>
                         </div>
 
@@ -461,7 +465,7 @@ export default function MiniView() {
                         {!currentAccount ? (
                             <div className="h-full flex flex-col items-center justify-center text-center opacity-50 space-y-2">
                                 <ShieldAlert size={32} />
-                                <p className="text-sm">No account selected</p>
+                                <p className="text-sm">{t('layout.mini_view.no_account_selected', "No account selected")}</p>
                             </div>
                         ) : (
                             <div className="space-y-4">
@@ -482,27 +486,27 @@ export default function MiniView() {
                                             geminiProModel, 
                                             getModelDisplayName(geminiProModel), 
                                             'emerald',
-                                            gemini5hBucket !== null && gemini5hBucket < (geminiProModel?.percentage ?? 100) ? gemini5hBucket : geminiProModel?.percentage,
+                                            gemini5hBucket !== null && typeof geminiProModel?.percentage === 'number' && gemini5hBucket < geminiProModel.percentage ? gemini5hBucket : geminiProModel?.percentage,
                                             geminiResetFormatted ? `R: ${geminiResetFormatted}` : null
                                         )}
                                         {renderModelRow(
                                             geminiFlashModel, 
                                             getModelDisplayName(geminiFlashModel), 
                                             'emerald',
-                                            gemini5hBucket !== null && gemini5hBucket < (geminiFlashModel?.percentage ?? 100) ? gemini5hBucket : geminiFlashModel?.percentage,
+                                            gemini5hBucket !== null && typeof geminiFlashModel?.percentage === 'number' && gemini5hBucket < geminiFlashModel.percentage ? gemini5hBucket : geminiFlashModel?.percentage,
                                             geminiResetFormatted ? `R: ${geminiResetFormatted}` : null
                                         )}
                                         {renderModelRow(
                                             claudeModel, 
                                             getModelDisplayName(claudeModel, t('common.claude_series', 'Claude Series')), 
                                             'cyan',
-                                            claude5hBucket !== null && claude5hBucket < (claudeModel?.percentage ?? 100) ? claude5hBucket : claudeModel?.percentage,
+                                            claude5hBucket !== null && typeof claudeModel?.percentage === 'number' && claude5hBucket < claudeModel.percentage ? claude5hBucket : claudeModel?.percentage,
                                             claudeResetFormatted ? `R: ${claudeResetFormatted}` : null
                                         )}
 
                                         {!geminiProModel && !geminiFlashModel && !claudeModel && (
                                             <div className="text-center py-4 text-xs text-gray-400">
-                                                No quota data available
+                                                {t('layout.mini_view.no_quota_data_available', "No quota data available")}
                                             </div>
                                         )}
                                     </div>
@@ -523,13 +527,13 @@ export default function MiniView() {
                                 animate={{ opacity: 1, y: 0 }}
                                 className="flex items-center w-full gap-2"
                             >
-                                <span title={latestLog.status.toString()} className={`w-1.5 h-1.5 rounded-full ${latestLog.status >= 200 && latestLog.status < 400 ? 'bg-[#93B93B]' : 'bg-red-500'}`}></span>
+                                <span title={latestLog.status.toString()} className={`w-1.5 h-1.5 rounded-full ${latestLog.status >= 200 && latestLog.status < 400 ? 'bg-[#93e9be]' : 'bg-red-500'}`}></span>
                                 <span className="font-bold truncate max-w-[100px]" title={latestLog.model}>
                                     {latestLog.mapped_model || latestLog.model}
                                 </span>
 
                                 <div className="flex-1 flex items-center justify-end gap-2">
-                                    <div className="flex items-center gap-1.5 text-[9px]" title="Input/Output Tokens">
+                                    <div className="flex items-center gap-1.5 text-[9px]" title={t('layout.mini_view.input_output_tokens', "Input/Output Tokens")}>
                                         <Activity size={10} className="text-blue-500" />
                                         <span className="flex items-center gap-0.5 text-gray-500 dark:text-gray-400">
                                             I:<span className="font-mono text-gray-900 dark:text-gray-200">{formatCompactNumber(latestLog.input_tokens || 0)}</span>
@@ -542,7 +546,7 @@ export default function MiniView() {
 
                                     <div className="w-px h-2.5 bg-gray-300 dark:bg-white/10" />
 
-                                    <div className="flex items-center gap-0.5" title="Duration">
+                                    <div className="flex items-center gap-0.5" title={t('layout.mini_view.duration', "Duration")}>
                                         <Clock size={10} className="text-gray-400" />
                                         <span className="font-mono">{(latestLog.duration / 1000).toFixed(2)}s</span>
                                     </div>
@@ -551,8 +555,8 @@ export default function MiniView() {
                         ) : (
                             <>
                                 <div className="flex items-center gap-1.5">
-                                    <div className="w-1.5 h-1.5 rounded-full bg-[#93B93B]" />
-                                    <span>Connected</span>
+                                    <div className="w-1.5 h-1.5 rounded-full bg-[#93e9be]" />
+                                    <span>{t('layout.mini_view.connected', "Connected")}</span>
                                 </div>
                                 <span className="font-mono opacity-50">v{appVersion}</span>
                             </>
@@ -575,7 +579,7 @@ export default function MiniView() {
                             initial={{ scale: 0.9, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             exit={{ scale: 0.9, opacity: 0 }}
-                            className="w-full max-w-[280px] bg-white dark:bg-[#1a202c] border border-gray-200 dark:border-white/10 rounded-xl p-3.5 shadow-2xl space-y-3"
+                            className="w-full max-w-[280px] bg-white dark:bg-[#09120e] border border-gray-200 dark:border-white/10 rounded-xl p-3.5 shadow-2xl space-y-3"
                             data-no-drag="true"
                         >
                             {/* Modal Header */}
@@ -610,11 +614,11 @@ export default function MiniView() {
                                             <div className="p-2.5 rounded-lg bg-gray-50 dark:bg-white/5 border border-gray-200/50 dark:border-white/10 space-y-1.5">
                                                 <div className="flex items-center justify-between text-[11px] font-semibold text-gray-800 dark:text-gray-200">
                                                     <span className="truncate max-w-[150px]">{bestAccount.email}</span>
-                                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold">Best</span>
+                                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold">{t('layout.mini_view.best', "Best")}</span>
                                                 </div>
                                                 <div className="flex items-center gap-3 text-[10px] text-gray-500 dark:text-gray-400 font-mono">
-                                                    <span>Gemini: <strong className="text-[#93B93B]">{recommended.geminiScore}%</strong></span>
-                                                    <span>Claude: <strong className="text-cyan-500">{recommended.claudeScore}%</strong></span>
+                                                    <span>{t('layout.mini_view.gemini', "Gemini:")} <strong className="text-[#93e9be]">{recommended.geminiScore}%</strong></span>
+                                                    <span>{t('layout.mini_view.claude', "Claude:")} <strong className="text-cyan-500">{recommended.claudeScore}%</strong></span>
                                                 </div>
                                             </div>
                                         </>
@@ -632,7 +636,7 @@ export default function MiniView() {
                                         {bestAccount && (
                                             <button
                                                 onClick={handleConfirmSwitch}
-                                                className="px-3 py-1 text-xs rounded-lg bg-[#93B93B] hover:bg-[#83a734] text-black font-semibold shadow-md transition-all active:scale-95"
+                                                className="px-3 py-1 text-xs rounded-lg bg-[#93e9be] hover:bg-[#129a5f] text-slate-950 font-bold shadow-md transition-all active:scale-95"
                                                 data-no-drag="true"
                                             >
                                                 {t('common.confirm_proceed', 'Yes, Continue')}
@@ -655,12 +659,12 @@ export default function MiniView() {
                                         <button
                                             onClick={(e) => handleSelectTarget('platform', e)}
                                             disabled={isSwitching}
-                                            className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-gray-50 dark:bg-white/5 hover:bg-blue-500/10 hover:border-blue-500/30 border border-gray-200/50 dark:border-white/10 transition-all group active:scale-95"
-                                            title="Antigravity Platform"
+                                            className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-gray-50 dark:bg-white/5 hover:bg-[#93e9be]/15 hover:border-[#93e9be]/30 border border-gray-200/50 dark:border-white/10 transition-all group active:scale-95"
+                                            title={t('layout.mini_view.antigravity_platform', "Antigravity Platform")}
                                             data-no-drag="true"
                                         >
                                             <AntigravityPlatformIcon size={24} className="transition-transform group-hover:scale-110" />
-                                            <span className="text-[10px] font-semibold mt-1.5 text-gray-700 dark:text-gray-300 group-hover:text-blue-500">Platform</span>
+                                            <span className="text-[10px] font-semibold mt-1.5 text-gray-700 dark:text-gray-300 group-hover:text-emerald-600 dark:group-hover:text-[#93e9be]">{t('layout.mini_view.platform', "Platform")}</span>
                                         </button>
 
                                         {/* 2. IDE */}
@@ -668,7 +672,7 @@ export default function MiniView() {
                                             onClick={(e) => handleSelectTarget('ide', e)}
                                             disabled={isSwitching}
                                             className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-gray-50 dark:bg-white/5 hover:bg-purple-500/10 hover:border-purple-500/30 border border-gray-200/50 dark:border-white/10 transition-all group active:scale-95"
-                                            title="Antigravity IDE"
+                                            title={t('layout.mini_view.antigravity_ide', "Antigravity IDE")}
                                             data-no-drag="true"
                                         >
                                             <AntigravityIdeIcon size={24} className="transition-transform group-hover:scale-110" />
@@ -680,7 +684,7 @@ export default function MiniView() {
                                             onClick={(e) => handleSelectTarget('agy', e)}
                                             disabled={isSwitching}
                                             className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-gray-50 dark:bg-white/5 hover:bg-emerald-500/10 hover:border-emerald-500/30 border border-gray-200/50 dark:border-white/10 transition-all group active:scale-95"
-                                            title="Antigravity CLI (agy)"
+                                            title={t('layout.mini_view.antigravity_cli_agy', "Antigravity CLI (agy)")}
                                             data-no-drag="true"
                                         >
                                             <AntigravityCliIcon size={24} className="transition-transform group-hover:scale-110" />
@@ -690,7 +694,7 @@ export default function MiniView() {
 
                                     {/* Feedback Toast */}
                                     {switchFeedback && (
-                                        <div className="flex items-center justify-center gap-1.5 py-1 text-xs text-[#93B93B] font-bold animate-pulse">
+                                        <div className="flex items-center justify-center gap-1.5 py-1 text-xs text-[#93e9be] font-bold animate-pulse">
                                             <Check size={14} />
                                             <span>{switchFeedback}</span>
                                         </div>

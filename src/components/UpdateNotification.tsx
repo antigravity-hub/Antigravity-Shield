@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import React, { useEffect, useState, useRef } from 'react';
 import { X, Sparkles, Loader2, CheckCircle, RotateCcw, ExternalLink, ShieldAlert, Clock } from 'lucide-react';
 import { request as invoke } from '../utils/request';
@@ -13,6 +17,7 @@ interface UpdateInfo {
   latest_version: string;
   current_version: string;
   download_url: string;
+  release_notes?: string;
   source?: string;
   has_signature?: boolean;
 }
@@ -23,6 +28,146 @@ interface UpdateNotificationProps {
 
 type UpdateState = 'checking' | 'available' | 'downloading' | 'ready' | 'error' | 'none' | 'manual';
 
+// Helper to parse markdown inline tokens (**bold**, `code`, [link](url), *italic*) into React elements
+const renderInlineTokens = (text: string): React.ReactNode => {
+  if (!text) return text;
+  const parts: React.ReactNode[] = [];
+  const regex = /(\[.*?\]\(https?:\/\/[^\s)]+\)|\*\*.*?\*\*|`[^`]+`|\*[^*]+\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    const matchIndex = match.index;
+    if (matchIndex > lastIndex) {
+      parts.push(text.slice(lastIndex, matchIndex));
+    }
+    const token = match[0];
+
+    const linkMatch = token.match(/^\[(.*?)\]\((https?:\/\/[^\s)]+)\)$/);
+    if (linkMatch) {
+      parts.push(
+        <a
+          key={matchIndex}
+          href={linkMatch[2]}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-0.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {linkMatch[1]}
+        </a>
+      );
+    } else if (token.startsWith('**') && token.endsWith('**') && token.length >= 4) {
+      parts.push(
+        <strong key={matchIndex} className="font-semibold text-gray-900 dark:text-white">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
+      parts.push(
+        <code
+          key={matchIndex}
+          className="px-1.5 py-0.5 mx-0.5 rounded font-mono text-[11px] bg-gray-200/70 dark:bg-slate-700/80 text-blue-600 dark:text-blue-300 border border-gray-300/40 dark:border-slate-600/40"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 2) {
+      parts.push(
+        <em key={matchIndex} className="italic text-gray-700 dark:text-gray-300">
+          {token.slice(1, -1)}
+        </em>
+      );
+    } else {
+      parts.push(token);
+    }
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+
+  return parts.length > 0 ? parts : text;
+};
+
+// Custom parser to cleanly render changelog headers, lists, and quotes
+const renderChangelogMarkdown = (content: string) => {
+  const lines = content.split('\n');
+  const elements: React.ReactNode[] = [];
+
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const clean = trimmed.replace(/^[*\-+]\s+/, '').trim();
+
+    // 1. H1 / H2 headers (# or ##)
+    if (clean.startsWith('## ') || clean.startsWith('# ')) {
+      const title = clean.replace(/^#{1,2}\s+/, '');
+      elements.push(
+        <div key={idx} className="pt-2.5 pb-0.5 first:pt-0">
+          <div className="text-xs font-bold uppercase tracking-wider text-gray-900 dark:text-white flex items-center gap-1.5 pb-1 border-b border-gray-200/70 dark:border-slate-700/60">
+            {renderInlineTokens(title)}
+          </div>
+        </div>
+      );
+      return;
+    }
+
+    // 2. H3 headers (###)
+    if (clean.startsWith('### ')) {
+      const title = clean.replace(/^###\s+/, '');
+      elements.push(
+        <div key={idx} className="pt-2 pb-0.5 first:pt-0">
+          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
+            {renderInlineTokens(title)}
+          </div>
+        </div>
+      );
+      return;
+    }
+
+    // 3. H4 headers (####)
+    if (clean.startsWith('#### ')) {
+      const title = clean.replace(/^####\s+/, '');
+      elements.push(
+        <div key={idx} className="pt-1.5 pb-0.5">
+          <div className="text-[11px] font-semibold text-gray-800 dark:text-gray-200">
+            {renderInlineTokens(title)}
+          </div>
+        </div>
+      );
+      return;
+    }
+
+    // 4. Blockquotes (> ...)
+    if (clean.startsWith('>')) {
+      const quoteText = clean.replace(/^>\s*/, '');
+      elements.push(
+        <div key={idx} className="pl-2.5 my-1 border-l-2 border-blue-500/50 text-xs italic text-gray-600 dark:text-gray-400">
+          {renderInlineTokens(quoteText)}
+        </div>
+      );
+      return;
+    }
+
+    // 5. Standard bullet points / content lines
+    elements.push(
+      <div key={idx} className="flex items-start gap-2">
+        <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-1.5 flex-shrink-0" />
+        <div className="text-xs leading-relaxed text-gray-600 dark:text-gray-300 flex-1">
+          {renderInlineTokens(clean)}
+        </div>
+      </div>
+    );
+  });
+
+  return elements;
+};
+
 export const UpdateNotification: React.FC<UpdateNotificationProps> = ({ onClose }) => {
   const { t } = useTranslation();
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -32,10 +177,96 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({ onClose 
   const [updateState, setUpdateState] = useState<UpdateState>('checking');
   const [downloadProgress, setDownloadProgress] = useState(0);
   const nativeUpdateRef = useRef<any>(null);
+  const [dynamicNotes, setDynamicNotes] = useState<string>('');
+  const [isLoadingNotes, setIsLoadingNotes] = useState<boolean>(false);
 
   useEffect(() => {
     checkUpdates();
   }, []);
+
+  // Dynamically evaluate and resolve release notes for target version from GitHub or CHANGELOG.md
+  useEffect(() => {
+    const raw = (nativeUpdateRef.current?.body || updateInfo?.release_notes || '').trim();
+    if (raw.length > 0 && !raw.includes('Release notes available on GitHub')) {
+      setDynamicNotes(raw);
+      return;
+    }
+
+    if (!updateInfo?.latest_version) return;
+
+    let isMounted = true;
+    setIsLoadingNotes(true);
+
+    const resolveDynamicChangelog = async () => {
+      try {
+        const cleanVer = updateInfo.latest_version.replace(/^v/, '');
+
+        // 1. Check GitHub Release API for this specific version tag
+        try {
+          const ghRes = await fetch(
+            `https://api.github.com/repos/antigravity-hub/Antigravity-Shield/releases/tags/v${cleanVer}`
+          );
+          if (ghRes.ok) {
+            const data = await ghRes.json();
+            if (data.body && data.body.trim().length > 0) {
+              if (isMounted) {
+                setDynamicNotes(data.body.trim());
+                setIsLoadingNotes(false);
+                return;
+              }
+            }
+          }
+        } catch (_) {}
+
+        // 2. Fallback: Parse section from upstream CHANGELOG.md (via CDN or raw GitHub)
+        const changelogUrls = [
+          'https://cdn.jsdelivr.net/gh/antigravity-hub/Antigravity-Shield@main/CHANGELOG.md',
+          'https://raw.githubusercontent.com/antigravity-hub/Antigravity-Shield/main/CHANGELOG.md'
+        ];
+
+        for (const url of changelogUrls) {
+          try {
+            const cRes = await fetch(url);
+            if (cRes.ok) {
+              const text = await cRes.text();
+              const lines = text.split('\n');
+              let capturing = false;
+              const collected: string[] = [];
+
+              for (const line of lines) {
+                const tr = line.trim();
+                if ((tr.startsWith('*') || tr.startsWith('-')) && tr.includes('**v')) {
+                  if (capturing) break;
+                  if (tr.includes(`**v${cleanVer}`) || tr.includes(`**${cleanVer}`)) {
+                    capturing = true;
+                    continue;
+                  }
+                }
+                if (capturing && (tr.startsWith('-') || tr.startsWith('*'))) {
+                  collected.push(tr);
+                }
+              }
+
+              if (collected.length > 0 && isMounted) {
+                setDynamicNotes(collected.join('\n'));
+                setIsLoadingNotes(false);
+                return;
+              }
+            }
+          } catch (_) {}
+        }
+      } catch (err) {
+        console.warn('[Updater] Could not evaluate dynamic changelog:', err);
+      } finally {
+        if (isMounted) setIsLoadingNotes(false);
+      }
+    };
+
+    resolveDynamicChangelog();
+    return () => {
+      isMounted = false;
+    };
+  }, [updateInfo?.latest_version, updateInfo?.release_notes]);
 
   const checkUpdates = async () => {
     try {
@@ -208,6 +439,8 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({ onClose 
   }
 
   const isMandatory = severity === 'major';
+  const rawNotes = (dynamicNotes || nativeUpdateRef.current?.body || updateInfo?.release_notes || '').trim();
+  const hasRealNotes = rawNotes.length > 0 && !rawNotes.includes('Release notes available on GitHub');
 
   // --- 1. MANDATORY / MAJOR UPDATE MODAL (Centered, Blocking, No Dismiss) ---
   if (isMandatory) {
@@ -270,14 +503,42 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({ onClose 
                 </span>
               </div>
               <span className="text-[11px] font-semibold text-red-600 dark:text-red-400 bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20">
-                Required
+                {t('update_notification.required', "Required")}
               </span>
             </div>
 
-            {/* Description */}
-            <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed mb-5">
-              {t('update_notification.mandatory_desc', 'This release introduces critical protocol upgrades and anti-403 security safeguards. Updating is mandatory to prevent account suspensions and service interruptions.')}
-            </p>
+            {/* Description & Release Reason */}
+            <div className="mb-5">
+              <div className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <span>{t('update_notification.reason_title', 'Update Highlights & Changelog:')}</span>
+              </div>
+              <div className="p-3.5 rounded-xl bg-gray-50/90 dark:bg-slate-800/70 border border-gray-200/70 dark:border-slate-700/60 max-h-48 overflow-y-auto text-xs text-gray-700 dark:text-gray-200 leading-relaxed font-sans select-text scrollbar-thin">
+                {hasRealNotes ? (
+                  <div className="space-y-1.5">
+                    {renderChangelogMarkdown(rawNotes)}
+                  </div>
+                ) : isLoadingNotes ? (
+                  <div className="flex items-center gap-2 py-4 justify-center text-xs text-gray-500 dark:text-gray-400">
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+                    <span>{t('update_notification.evaluating_changelog_for_v', "Evaluating changelog for v")}{updateInfo?.latest_version}...</span>
+                  </div>
+                ) : (
+                  <div className="py-2 text-xs text-gray-600 dark:text-gray-300">
+                    <p className="mb-2">{t('update_notification.version_v', "Version v")}{updateInfo?.latest_version} {t('update_notification.contains_critical_architecture', "contains critical architecture and protocol upgrades.")}</p>
+                    <a
+                      href={`https://github.com/antigravity-hub/Antigravity-Shield/releases/tag/v${updateInfo?.latest_version}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                    >
+                      <span>{t('update_notification.view_full_release_notes_on_git', "View full release notes on GitHub")}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* Downloading State */}
             {updateState === 'downloading' && (
@@ -577,20 +838,25 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({ onClose 
 
           {/* Status message */}
           <div className="mb-4">
-            <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed">
+            <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed mb-2">
               {updateState === 'available' && t('update_notification.available_desc', {
                 version: updateInfo?.latest_version,
                 defaultValue: `A new version (v${updateInfo?.latest_version}) is available. Would you like to update now?`
               })}
               {updateState === 'downloading' && t('update_notification.downloading')}
               {updateState === 'ready' && t('update_notification.restart_prompt')}
-              {updateState === 'error' && `${t('update_notification.toast.failed')}`}
-              {updateState === 'manual' && (
-                navigator.language.startsWith('zh')
-                  ? '检测到有新版本可供下载。请点击下方按钮前往下载页面。'
-                  : 'A new version is available. Please click below to download the update.'
-              )}
+              {updateState === 'error' && t('update_notification.toast.failed')}
+              {updateState === 'manual' && t('settings.about.new_version_available', {
+                version: updateInfo?.latest_version || '',
+                defaultValue: 'A new version is available. Please click below to download the update.'
+              })}
             </p>
+
+            {updateState === 'available' && hasRealNotes && (
+              <div className="p-2.5 rounded-xl bg-gray-50/80 dark:bg-slate-800/60 border border-gray-200/60 dark:border-slate-700/60 text-xs text-gray-700 dark:text-gray-300 max-h-36 overflow-y-auto space-y-1.5 leading-relaxed select-text scrollbar-thin">
+                {renderChangelogMarkdown(rawNotes)}
+              </div>
+            )}
           </div>
 
           {/* Action buttons when update is available */}
@@ -732,7 +998,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({ onClose 
                   active:scale-[0.98]
                 "
               >
-                <span>{navigator.language.startsWith('zh') ? '前往下载' : 'Download Page'}</span>
+                <span>{t('settings.about.download_page', 'Download Page')}</span>
               </button>
               <button
                 onClick={handleClose}

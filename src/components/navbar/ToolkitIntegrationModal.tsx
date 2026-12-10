@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation, Trans } from 'react-i18next';
@@ -11,8 +15,11 @@ import {
   CheckCircle2,
   Sparkles,
   AlertTriangle,
+  Cpu,
+  Zap as ZapIcon,
 } from 'lucide-react';
 import { useToolkitStore, IdeInfo } from '../../stores/useToolkitStore';
+import { useMemoryStore } from '../../stores/useMemoryStore';
 import { showToast } from '../common/ToastContainer';
 
 export const ToolkitIntegrationModal: React.FC = () => {
@@ -28,6 +35,19 @@ export const ToolkitIntegrationModal: React.FC = () => {
     installToIde,
     fetchStatus,
   } = useToolkitStore();
+
+  const {
+    summary: memorySummary,
+    isPurging: isMemoryPurging,
+    fetchSummary: fetchMemorySummary,
+    purgeMemory,
+  } = useMemoryStore();
+
+  React.useEffect(() => {
+    if (isModalOpen) {
+      fetchMemorySummary();
+    }
+  }, [isModalOpen, fetchMemorySummary]);
 
   const [ideToConfirm, setIdeToConfirm] = React.useState<IdeInfo | null>(null);
 
@@ -61,11 +81,11 @@ export const ToolkitIntegrationModal: React.FC = () => {
 
   const modalContent = (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-xl max-h-[85vh] flex flex-col bg-white dark:bg-[#0b101b] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800/90 overflow-hidden">
+      <div className="relative w-full max-w-xl max-h-[85vh] flex flex-col bg-white dark:bg-[#09120e] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800/90 overflow-hidden">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-900/60 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-xl bg-blue-500/10 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 shrink-0">
+            <div className="p-2 rounded-xl bg-[#93e9be]/15 text-emerald-600 dark:text-[#93e9be] shrink-0">
               <PlugZap className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -146,6 +166,86 @@ export const ToolkitIntegrationModal: React.FC = () => {
                 <span>{t('toolkit.modal.rescan', 'Rescan')}</span>
               </button>
             </div>
+          </div>
+
+          {/* Antigravity RAM & Resource Guard */}
+          <div className="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="p-2 rounded-xl shrink-0"
+                  style={{
+                    background: 'linear-gradient(135deg, var(--color-primary-btn), var(--color-accent))',
+                    color: '#ffffff',
+                    boxShadow: '0 2px 8px -1px var(--color-accent-glow)',
+                  }}
+                >
+                  <Cpu className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {t('toolkit.modal.ram_guard_title', 'Antigravity Memory & RAM Optimizer')}
+                    </h4>
+                    <span
+                      className="px-1.5 py-0.2 text-[9px] font-bold rounded-md uppercase tracking-wider shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-badge-bg)',
+                        color: 'var(--color-accent)',
+                        borderColor: 'var(--color-badge-border)',
+                      }}
+                    >
+                      SHIELD TURBO
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    {memorySummary ? (
+                      `${memorySummary.total_processes} ${t('toolkit.modal.processes', 'processes')} • ${memorySummary.total_memory_mb >= 1024 ? (memorySummary.total_memory_mb / 1024).toFixed(1) + ' GB' : memorySummary.total_memory_mb.toFixed(0) + ' MB'} ${t('toolkit.modal.ram_occupied', 'RAM occupied')}`
+                    ) : (
+                      t('toolkit.modal.ram_monitoring', 'Scanning memory footprint...')
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => purgeMemory()}
+                disabled={isMemoryPurging}
+                className="px-3 py-1.5 text-white text-xs font-bold rounded-xl transition-all duration-200 flex items-center gap-1.5 shadow-sm border cursor-pointer active:scale-95 disabled:opacity-60 shrink-0"
+                style={{
+                  backgroundColor: 'var(--color-primary-btn)',
+                  borderColor: 'var(--color-accent-hover, rgba(147, 233, 190, 0.3))',
+                  boxShadow: '0 2px 8px var(--color-accent-glow)',
+                }}
+                title={t('toolkit.modal.ram_purge_tooltip', 'Trim idle Chromium pages & reap orphaned zombie processes')}
+              >
+                <ZapIcon className={`w-3.5 h-3.5 ${isMemoryPurging ? 'animate-spin' : ''}`} />
+                <span>{isMemoryPurging ? t('toolkit.modal.purging', 'Purging...') : t('toolkit.modal.purge_ram', 'Purge RAM')}</span>
+              </button>
+            </div>
+
+            {memorySummary && (
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-200/50 dark:border-slate-800/60 text-center">
+                <div className="p-2 rounded-lg bg-white/60 dark:bg-black/20 border border-slate-200/60 dark:border-white/5">
+                  <div className="text-[10px] text-slate-400 uppercase font-semibold">IDE & Webviews</div>
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mt-0.5">
+                    {memorySummary.ide_memory_mb >= 1024 ? `${(memorySummary.ide_memory_mb / 1024).toFixed(1)} GB` : `${memorySummary.ide_memory_mb.toFixed(0)} MB`}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-white/60 dark:bg-black/20 border border-slate-200/60 dark:border-white/5">
+                  <div className="text-[10px] text-slate-400 uppercase font-semibold">AGY Daemons</div>
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mt-0.5">
+                    {memorySummary.cli_memory_mb >= 1024 ? `${(memorySummary.cli_memory_mb / 1024).toFixed(1)} GB` : `${memorySummary.cli_memory_mb.toFixed(0)} MB`}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-white/60 dark:bg-black/20 border border-slate-200/60 dark:border-white/5">
+                  <div className="text-[10px] text-slate-400 uppercase font-semibold">Sidecars & Other</div>
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mt-0.5">
+                    {(memorySummary.sidecar_memory_mb + memorySummary.other_memory_mb) >= 1024 ? `${((memorySummary.sidecar_memory_mb + memorySummary.other_memory_mb) / 1024).toFixed(1)} GB` : `${(memorySummary.sidecar_memory_mb + memorySummary.other_memory_mb).toFixed(0)} MB`}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* IDE List Header */}
@@ -345,7 +445,7 @@ export const ToolkitIntegrationModal: React.FC = () => {
             rel="noreferrer"
             className="hover:text-blue-500 transition-colors flex items-center gap-1 truncate max-w-[260px]"
           >
-            <span className="truncate">antigravity-hub/antigravity-toolkit-extension</span>
+            <span className="truncate">{t('nav.toolkit_modal.antigravity_hub_antigravity_to', "antigravity-hub/antigravity-toolkit-extension")}</span>
             <ExternalLink className="w-3 h-3 shrink-0" />
           </a>
           <button
@@ -359,7 +459,7 @@ export const ToolkitIntegrationModal: React.FC = () => {
         {/* Safety Confirmation Prompt Before Installation */}
         {ideToConfirm && (
           <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-            <div className="w-full max-w-md bg-white dark:bg-[#0d1322] rounded-2xl shadow-2xl border border-amber-500/30 p-5 space-y-4">
+            <div className="w-full max-w-md bg-white dark:bg-[#09120e] rounded-2xl shadow-2xl border border-amber-500/30 p-5 space-y-4">
               <div className="flex items-start gap-3">
                 <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
                   <AlertTriangle className="w-5 h-5" />
@@ -406,3 +506,5 @@ export const ToolkitIntegrationModal: React.FC = () => {
 
   return createPortal(modalContent, document.body);
 };
+
+export default ToolkitIntegrationModal;

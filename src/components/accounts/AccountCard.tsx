@@ -1,18 +1,22 @@
+﻿/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { useMemo, useState } from 'react';
-import { Lock, Ban, Diamond, Gem, Circle, X, Check, Clock, Bot, Sparkles, Tag, BookOpen, RefreshCw, ExternalLink, Copy, QrCode } from 'lucide-react';
+import { Lock, Ban, Diamond, Gem, Circle, X, Check, Clock, Bot, Sparkles, Tag, BookOpen, RefreshCw, ExternalLink, Copy, QrCode, AlertTriangle, Users } from 'lucide-react';
 import { Account, ModelQuota } from '../../types/account';
 import { cn } from '../../utils/cn';
 import { useTranslation } from 'react-i18next';
 import { useConfigStore } from '../../stores/useConfigStore';
 import { QuotaItem } from './QuotaItem';
 import { MODEL_CONFIG, sortModels, getModelProtectionKey, resolveQuotaModels, ensurePinnedImageSelector } from '../../config/modelConfig';
-import { getValidationBlockedStatusLabel } from './accountValidationStatus';
+import { getValidationBlockedStatusLabel, isValidationBlockedTos } from './accountValidationStatus';
 import { getLiveLimitForModel } from '../../utils/liveLimit';
 import { AccountActionControls } from './AccountActionControls';
 import { WeeklyCountdown } from './WeeklyCountdown';
 import { useAccountStore } from '../../stores/useAccountStore';
 import { getAccountFiveHourReset, isAccountQuotaExhausted, safeQuotaPercentage } from '../../utils/quota';
-import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl } from '../../utils/guideOpener';
+import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl, isAccountTosViolation } from '../../utils/guideOpener';
 import { copyToClipboard } from '../../utils/clipboard';
 import { showToast } from '../common/ToastContainer';
 
@@ -36,9 +40,10 @@ interface AccountCardProps {
     onViewError: () => void;
     quotaWindow?: '5h' | 'weekly';
     quotaProvider?: 'gemini' | 'claude';
+    isFamilyMember?: boolean;
 }
 
-// 使用统一的模型配置
+// Use unified model configuration
 const DEFAULT_MODELS = Object.entries(MODEL_CONFIG).map(([id, config]) => ({
     id,
     label: config.label,
@@ -46,7 +51,7 @@ const DEFAULT_MODELS = Object.entries(MODEL_CONFIG).map(([id, config]) => ({
     Icon: config.Icon
 }));
 
-function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, isRefreshing, isSwitching = false, switchingTarget, onSwitch, onRefresh, onViewDetails, onExport, onDelete, onToggleProxy, onViewDevice, onWarmup, onUpdateLabel, onViewError, quotaWindow, quotaProvider = 'gemini' }: AccountCardProps) {
+function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, isRefreshing, isSwitching = false, switchingTarget, onSwitch, onRefresh, onViewDetails, onExport, onDelete, onToggleProxy, onViewDevice, onWarmup, onUpdateLabel, onViewError, quotaWindow, quotaProvider = 'gemini', isFamilyMember }: AccountCardProps) {
     const { t } = useTranslation();
     const { config, showAllQuotas } = useConfigStore();
     const isTargetActiveForAccount = useAccountStore((state) => state.isTargetActiveForAccount);
@@ -60,7 +65,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
     const isCliActive = isTargetActiveForAccount(account.id, 'agy');
     const isAnyActive = hasAnyActiveTarget(account.id) || propIsCurrent;
 
-    // 自定义标签编辑状态
+    // Custom label editing state
     const [isEditingLabel, setIsEditingLabel] = useState(false);
     const [labelInput, setLabelInput] = useState(account.custom_label || '');
 
@@ -93,9 +98,9 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
 
         // Get all models from account (source of truth)
         const accountModels = account.quota?.models?.map(m => {
-            // 注意：DEFAULT_MODELS 现在应该包含 shortLabel，我们需要确保它被正确映射
-            // 但 DEFAULT_MODELS 是从 MODEL_CONFIG 生成的，我们需要确保它包含 shortLabel
-            // 这里为了安全，直接从 MODEL_CONFIG 获取
+            // Note: Ensure shortLabel is mapped properly
+            // DEFAULT_MODELS is derived from MODEL_CONFIG, ensure shortLabel is present
+            // Extract directly from MODEL_CONFIG for type safety
             const fullConfig = MODEL_CONFIG[m.name.toLowerCase()];
             return {
                 id: m.name,
@@ -121,7 +126,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                 models = selections
                     .map(sel => sel.model ? accountModels.find(am => am.data === sel.model) : undefined)
                     .filter((m): m is typeof accountModels[number] => m !== undefined);
-                // 也保留无配额数据的 pinned 模型（显示 0%）
+                // Retain pinned models without quota data (display 0%)
                 for (const sel of selections) {
                     if (!sel.model) {
                         const selectorConfig = MODEL_CONFIG[sel.selectorId.toLowerCase()];
@@ -138,16 +143,16 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                 }
             } else {
                 // Default fallback: show known default models, plus we show all dynamic pinned models
-                // 暂时退化：如果没有 config 就不阻拦了？不，没有 pinned 就显示内置+有 display_name 的。
+                // Fallback: show built-in models and models with display_name if none pinned
                 models = accountModels.filter(m => DEFAULT_MODELS.some(d => d.id === m.id) || m.data.display_name);
             }
         }
 
-        // 应用排序并过滤过期模型
+        // Apply sorting and filter out legacy models
         return sortModels(models).filter(m => m.id !== 'claude-sonnet-4-6-thinking' && m.id !== 'claude-sonnet-4-5-thinking' && m.id !== 'claude-opus-4-5-thinking');
     }, [config, account, showAllQuotas]);
 
-    // 解析周配额项 (当处于 weekly 视图时)
+    // Parse weekly quota items (in weekly view mode)
     const weeklyItems = useMemo(() => {
         if (quotaWindow !== 'weekly') return [];
         return (account.quota?.quota_groups || []).flatMap(group => {
@@ -169,7 +174,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
         });
     }, [quotaWindow, account.quota?.quota_groups, t]);
 
-    // 解析 5H 配额项 (当处于 5h 视图时)
+    // Parse 5-hour quota items (in 5h view mode)
     const fiveHourItems = useMemo(() => {
         if (quotaWindow !== '5h') return [];
         return (account.quota?.quota_groups || []).flatMap(group => {
@@ -194,7 +199,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
         });
     }, [quotaWindow, account.quota?.quota_groups]);
 
-    // 5H 倒计时计算
+    // 5-hour countdown calculation
     const fiveHourResetInfo = useMemo(() => {
         if (quotaWindow !== '5h') return null;
         const cycle = getAccountFiveHourReset(account, quotaProvider);
@@ -220,7 +225,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
             account.validation_blocked
                 ? "bg-amber-500/[0.04] dark:bg-amber-950/20 border-amber-500/50 dark:border-amber-600/50 ring-1 ring-amber-500/30 shadow-sm shadow-amber-500/5"
                 : isAnyActive
-                    ? "bg-emerald-50/20 border-emerald-400 dark:bg-emerald-950/20 dark:border-emerald-700/60 ring-1 ring-emerald-500/20"
+                    ? "bg-[rgba(var(--color-accent-rgb),0.04)] border-[var(--color-badge-border)] ring-1 ring-[rgba(var(--color-accent-rgb),0.2)]"
                     : "bg-white dark:bg-base-100 border-gray-200 dark:border-base-300",
             (isRefreshing || isDisabled) && "opacity-70",
             (isExhausted || isDisabled || account.proxy_disabled) && "opacity-60 grayscale bg-slate-50/70 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 hover:opacity-85 transition-opacity"
@@ -238,28 +243,47 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                 <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                     <h3 className={cn(
                         "font-semibold text-sm truncate w-full",
-                        isAnyActive ? "text-emerald-700 dark:text-emerald-400 font-bold" : "text-gray-900 dark:text-base-content"
+                        isAnyActive ? "text-[var(--color-accent)] font-bold" : "text-gray-900 dark:text-base-content"
                     )} title={account.email}>
                         {account.email}
                     </h3>
                     <div className="flex items-center justify-between w-full gap-2">
                         <div className="flex items-center gap-1.5 flex-wrap">
+                            {isFamilyMember && (
+                                <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold border select-none"
+                                    style={{
+                                        backgroundColor: 'var(--color-badge-bg)',
+                                        color: 'var(--color-badge-text)',
+                                        borderColor: 'var(--color-badge-border)',
+                                    }}
+                                    title={t('accounts.family_group_desc', 'Accounts sharing the same pooled family quota')}
+                                >
+                                    <Users className="w-2.5 h-2.5" style={{ color: 'var(--color-accent)' }} />
+                                    {t('accounts.family_badge', 'Family')}
+                                </span>
+                            )}
                             {isPlatformActive && (
                                 <span 
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[9px] font-extrabold border border-emerald-500/30"
-                                    title="Active in Antigravity Platform"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold border"
+                                    style={{
+                                        backgroundColor: 'var(--color-badge-bg)',
+                                        color: 'var(--color-badge-text)',
+                                        borderColor: 'var(--color-badge-border)',
+                                    }}
+                                    title={t('accounts.card.active_in_antigravity_platform', "Active in Antigravity Platform")}
                                 >
                                     <span className="relative flex h-1.5 w-1.5">
-                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500 shadow-[0_0_5px_#10b981]"></span>
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                                        <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 5px var(--color-accent)' }}></span>
                                     </span>
-                                    Platform
+                                    {t('accounts.card.platform', "Platform")}
                                 </span>
                             )}
                             {isIdeActive && (
                                 <span 
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 dark:bg-sky-500/20 text-sky-600 dark:text-sky-400 text-[9px] font-extrabold border border-sky-500/30"
-                                    title="Active in Antigravity IDE"
+                                    title={t('accounts.card.active_in_antigravity_ide', "Active in Antigravity IDE")}
                                 >
                                     <span className="relative flex h-1.5 w-1.5">
                                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75"></span>
@@ -271,7 +295,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                             {isCliActive && (
                                 <span 
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 text-[9px] font-extrabold border border-indigo-500/30"
-                                    title="Active in Antigravity CLI"
+                                    title={t('accounts.card.active_in_antigravity_cli', "Active in Antigravity CLI")}
                                 >
                                     <span className="relative flex h-1.5 w-1.5">
                                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
@@ -282,12 +306,17 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                             )}
                             {!isPlatformActive && !isIdeActive && !isCliActive && isCurrent && (
                                 <span
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[9px] font-extrabold shadow-xs border border-emerald-500/30 dark:border-emerald-500/40 select-none tracking-wide"
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-extrabold shadow-xs border select-none tracking-wide"
+                                    style={{
+                                        backgroundColor: 'var(--color-badge-bg)',
+                                        color: 'var(--color-badge-text)',
+                                        borderColor: 'var(--color-badge-border)',
+                                    }}
                                     title={t('accounts.current', 'Current')}
                                 >
                                     <span className="relative flex h-1.5 w-1.5">
-                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500 shadow-[0_0_5px_#10b981]"></span>
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                                        <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 5px var(--color-accent)' }}></span>
                                     </span>
                                     {t('accounts.current', 'Current')}
                                 </span>
@@ -323,10 +352,19 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                 <button
                                     type="button"
                                     onClick={(e) => { e.stopPropagation(); onViewError(); }}
-                                    className="px-1.5 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/70 text-amber-700 dark:text-amber-400 text-[9px] font-bold flex items-center gap-1 shadow-sm border border-amber-200/50 cursor-pointer transition-colors"
+                                    className={cn(
+                                        "px-1.5 py-0.5 rounded-md text-[9px] font-bold flex items-center gap-1 shadow-sm border cursor-pointer transition-colors",
+                                        isValidationBlockedTos(account.validation_blocked_reason)
+                                            ? "bg-red-100 hover:bg-red-200 dark:bg-red-900/50 dark:hover:bg-red-900/80 text-red-600 dark:text-red-400 border-red-200/50"
+                                            : "bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/70 text-amber-700 dark:text-amber-400 border-amber-200/50"
+                                    )}
                                     title={t('accounts.click_to_view_error', 'Click to view verification details and link')}
                                 >
-                                    <Clock className="w-2.5 h-2.5" />
+                                    {isValidationBlockedTos(account.validation_blocked_reason) ? (
+                                        <AlertTriangle className="w-2.5 h-2.5" />
+                                    ) : (
+                                        <Clock className="w-2.5 h-2.5" />
+                                    )}
                                     <span className="underline decoration-dotted underline-offset-1">{validationBlockedLabel.toUpperCase()}</span>
                                 </button>
                             )}
@@ -339,33 +377,51 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                     {t('accounts.exhausted', 'Quota Exhausted').toUpperCase()}
                                 </span>
                             )}
-                            {/* 订阅类型徽章 */}
+                            {/* Subscription tier badge */}
                             {account.quota?.subscription_tier && (() => {
                                 const tier = account.quota.subscription_tier.toLowerCase();
-                                if (tier.includes('ultra')) {
+                                if (tier.includes('restricted') || tier.includes('3501')) {
                                     return (
-                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gradient-to-r from-purple-600 to-pink-600 text-white text-[9px] font-bold shadow-sm">
+                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[9px] font-bold shadow-sm" title={account.quota.subscription_tier}>
+                                            <AlertTriangle className="w-2.5 h-2.5" />
+                                            {t('accounts.tier.region_blocked', 'REGION BLOCKED')}
+                                        </span>
+                                    );
+                                } else if (tier.includes('ultra')) {
+                                    return (
+                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gradient-to-r from-purple-600 to-pink-600 text-white text-[9px] font-bold shadow-sm" title={t('accounts.card.google_ai_ultra_tier', "Google AI Ultra Tier")}>
                                             <Gem className="w-2.5 h-2.5 fill-current" />
                                             ULTRA
                                         </span>
                                     );
+                                } else if (tier.includes('trial')) {
+                                    return (
+                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[9px] font-bold shadow-sm" title={t('accounts.card.google_ai_pro_long_promotional', "Google AI Pro (Long Promotional Trial)")}>
+                                            <Diamond className="w-2.5 h-2.5" />
+                                            PRO
+                                            <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-amber-400 text-amber-950 text-[8px] font-black tracking-wider uppercase ml-0.5 shadow-2xs">
+                                                <svg className="w-2 h-2 fill-current" viewBox="0 0 24 24"><path d="M12 2l2.4 7.4h7.6l-6.2 4.5 2.4 7.4-6.2-4.5-6.2 4.5 2.4-7.4-6.2-4.5h7.6z"/></svg>
+                                                {t('accounts.card.trial', "trial")}
+                                            </span>
+                                        </span>
+                                    );
                                 } else if (tier.includes('pro')) {
                                     return (
-                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-[9px] font-bold shadow-sm">
+                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-[9px] font-bold shadow-sm" title={t('accounts.card.google_ai_pro', "Google AI Pro")}>
                                             <Diamond className="w-2.5 h-2.5 fill-current" />
                                             PRO
                                         </span>
                                     );
                                 } else {
                                     return (
-                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400 text-[9px] font-bold shadow-sm border border-gray-200 dark:border-white/10">
+                                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400 text-[9px] font-bold shadow-sm border border-gray-200 dark:border-white/10" title={t('accounts.card.google_ai_free', "Google AI Free")}>
                                             <Circle className="w-2.5 h-2.5" />
                                             FREE
                                         </span>
                                     );
                                 }
                             })()}
-                            {/* 自定义标签 */}
+                            {/* Custom label */}
                             {account.custom_label && (
                                 <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-orange-100 dark:bg-orange-900/40 text-orange-700 dark:text-orange-300 text-[9px] font-bold shadow-sm border border-orange-200/50 dark:border-orange-800/50">
                                     <Tag className="w-2.5 h-2.5" />
@@ -381,102 +437,173 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
             </div>
 
 
-            {/* 配额展示 */}
+            {/* Quota display */}
             <div className="flex-1 px-2 mb-2 overflow-y-auto scrollbar-none">
-                {account.validation_blocked ? (() => {
+                {(() => {
+                    const isTos = isAccountTosViolation(account);
                     const validationUrl = extractAccountValidationUrl(account);
                     const hasValidationUrl = Boolean(validationUrl);
 
-                    return (
-                        <div className="flex flex-col items-center justify-center gap-2.5 h-full py-4 px-2 text-center bg-amber-500/10 dark:bg-amber-900/15 border border-amber-500/25 rounded-xl animate-fadeIn">
-                            <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                                <Clock className="w-4 h-4" />
-                                <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                                    {hasValidationUrl
-                                        ? t('accounts.browser_verification_msg', 'Browser verification available')
-                                        : t('accounts.verification_required_table_msg', 'Verification required — see guide')}
-                                </span>
+                    if (isTos) {
+                        return (
+                            <div className="flex flex-col items-center justify-center gap-2.5 h-full py-4 px-2 text-center bg-red-500/10 dark:bg-red-900/15 border border-red-500/25 rounded-xl animate-fadeIn">
+                                <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400">
+                                    <AlertTriangle className="w-4 h-4" />
+                                    <span className="text-xs font-bold text-red-800 dark:text-red-300">
+                                        {t('accounts.tos_violation_title', 'Suspended: Google Terms of Service')}
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                    {hasValidationUrl ? (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    openExternalUrl(validationUrl!);
+                                                }}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg shadow-sm shadow-red-500/20 transition-all duration-200 active:scale-95 cursor-pointer"
+                                                title={t('accounts.submit_appeal_tooltip', 'Open Google official appeal form in browser')}
+                                            >
+                                                <ExternalLink className="w-3.5 h-3.5" />
+                                                <span>{t('accounts.submit_appeal_btn', 'Submit Appeal')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    copyToClipboard(validationUrl!);
+                                                    showToast(t('accounts.appeal_url_copied', 'Appeal link copied to clipboard'), 'success');
+                                                }}
+                                                className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-red-500/20 rounded-lg transition-colors cursor-pointer"
+                                                title={t('accounts.copy_appeal_url', 'Copy Appeal Link')}
+                                            >
+                                                <Copy className="w-3.5 h-3.5" />
+                                            </button>
+                                        </>
+                                    ) : null}
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (onRefresh) onRefresh();
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-500/20 rounded-lg border border-red-500/40 transition-all duration-200 active:scale-95 cursor-pointer"
+                                        title={t('accounts.recheck_tooltip', 'Clear block status and re-check account quota')}
+                                    >
+                                        <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
+                                        <span>{t('accounts.recheck_btn', 'Re-check')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onViewError();
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline cursor-pointer"
+                                        title={t('accounts.view_error_details_tooltip', 'View full error details')}
+                                    >
+                                        <span>{t('accounts.view_error', 'View Error')}</span>
+                                    </button>
+                                </div>
                             </div>
-                            <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                {hasValidationUrl ? (
-                                    <>
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                openExternalUrl(validationUrl!);
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer"
-                                            title={t('accounts.verify_in_browser_tooltip', 'Open Google verification session in browser')}
-                                        >
-                                            <ExternalLink className="w-3.5 h-3.5" />
-                                            <span>{t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                openVerificationQrModal(account.email, validationUrl!);
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 rounded-lg border border-blue-300/60 dark:border-blue-700/60 transition-all duration-200 active:scale-95 cursor-pointer"
-                                            title={t('accounts.scan_with_phone_tooltip', 'Show QR code to scan with another mobile phone')}
-                                        >
-                                            <QrCode className="w-3.5 h-3.5" />
-                                            <span>{t('accounts.scan_qr_btn', 'Scan with Phone')}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                copyToClipboard(validationUrl!);
-                                                showToast(t('accounts.validation_url_copied', 'Verification link copied to clipboard'), 'success');
-                                            }}
-                                            className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 rounded-lg transition-colors cursor-pointer"
-                                            title={t('accounts.copy_validation_url', 'Copy Verification Link')}
-                                        >
-                                            <Copy className="w-3.5 h-3.5" />
-                                        </button>
-                                    </>
-                                ) : null}
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        openVerificationGuide();
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 rounded-lg border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer"
-                                    title={t('accounts.verification_method_2_title', 'Method 2: Google Cloud Shell SMS Verification Guide')}
-                                >
-                                    <BookOpen className="w-3.5 h-3.5" />
-                                    <span>{t('accounts.open_guide_btn', 'View Guide')}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (onRefresh) onRefresh();
-                                    }}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 rounded-lg border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer"
-                                    title={t('accounts.recheck_tooltip', 'Clear block status and re-check account quota')}
-                                >
-                                    <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
-                                    <span>{t('accounts.recheck_btn', 'Re-check')}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        onViewError();
-                                    }}
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline cursor-pointer"
-                                    title={t('accounts.view_error_details_tooltip', 'View full error details')}
-                                >
-                                    <span>{t('accounts.view_error', 'View Error')}</span>
-                                </button>
+                        );
+                    }
+
+                    if (account.validation_blocked) {
+                        return (
+                            <div className="flex flex-col items-center justify-center gap-2.5 h-full py-4 px-2 text-center bg-amber-500/10 dark:bg-amber-900/15 border border-amber-500/25 rounded-xl animate-fadeIn">
+                                <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                                    <Clock className="w-4 h-4" />
+                                    <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                                        {hasValidationUrl
+                                            ? t('accounts.browser_verification_msg', 'Browser verification available')
+                                            : t('accounts.verification_required_table_msg', 'Verification required — see guide')}
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                    {hasValidationUrl ? (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    openExternalUrl(validationUrl!);
+                                                }}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer"
+                                                title={t('accounts.verify_in_browser_tooltip', 'Open Google verification session in browser')}
+                                            >
+                                                <ExternalLink className="w-3.5 h-3.5" />
+                                                <span>{t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    openVerificationQrModal(account.email, validationUrl!);
+                                                }}
+                                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 rounded-lg border border-blue-300/60 dark:border-blue-700/60 transition-all duration-200 active:scale-95 cursor-pointer"
+                                                title={t('accounts.scan_with_phone_tooltip', 'Show QR code to scan with another mobile phone')}
+                                            >
+                                                <QrCode className="w-3.5 h-3.5" />
+                                                <span>{t('accounts.scan_qr_btn', 'Scan with Phone')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    copyToClipboard(validationUrl!);
+                                                    showToast(t('accounts.validation_url_copied', 'Verification link copied to clipboard'), 'success');
+                                                }}
+                                                className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 rounded-lg transition-colors cursor-pointer"
+                                                title={t('accounts.copy_validation_url', 'Copy Verification Link')}
+                                            >
+                                                <Copy className="w-3.5 h-3.5" />
+                                            </button>
+                                        </>
+                                    ) : null}
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openVerificationGuide();
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 rounded-lg border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer"
+                                        title={t('accounts.verification_method_2_title', 'Method 2: Google Cloud Shell SMS Verification Guide')}
+                                    >
+                                        <BookOpen className="w-3.5 h-3.5" />
+                                        <span>{t('accounts.open_guide_btn', 'View Guide')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (onRefresh) onRefresh();
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 rounded-lg border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer"
+                                        title={t('accounts.recheck_tooltip', 'Clear block status and re-check account quota')}
+                                    >
+                                        <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
+                                        <span>{t('accounts.recheck_btn', 'Re-check')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onViewError();
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline cursor-pointer"
+                                        title={t('accounts.view_error_details_tooltip', 'View full error details')}
+                                    >
+                                        <span>{t('accounts.view_error', 'View Error')}</span>
+                                    </button>
+                                </div>
                             </div>
-                        </div>
-                    );
-                })() : (isDisabled || account.quota?.is_forbidden || account.proxy_disabled ? (
+                        );
+                    }
+
+                    return null;
+                })() || (isDisabled || account.quota?.is_forbidden || account.proxy_disabled ? (
                     <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 h-full py-4 text-center">
                         <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400">
                             {isDisabled || account.proxy_disabled ? <Ban className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
@@ -531,7 +658,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                 ))}
             </div>
 
-            {/* 配额重置倒计时: 5H 模式展示 5小时滚动重置，Weekly 模式展示周阶梯 */}
+            {/* Quota reset countdown: 5H rolling reset or weekly reset ladder */}
             <div className="px-2 pb-2">
                 {account.validation_blocked ? (
                     <div className="flex items-center justify-center p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600/80 dark:text-amber-400/80 text-xs font-mono font-bold">
@@ -545,7 +672,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                 <span className="font-medium text-[11px] capitalize">{quotaProvider} 5H</span>
                             </div>
                             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/50">
-                                N/A (Free)
+                                {t('accounts.card.n_a_free', "N/A (Free)")}
                             </span>
                         </div>
                     ) : (
@@ -599,7 +726,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
 
             {/* Footer: Actions Only */}
             <div className="flex-none flex items-center justify-center pt-2 pb-1 border-t border-gray-100 dark:border-base-200">
-                {/* 标签编辑弹出框 */}
+                {/* Label editing popover dialog */}
                 {isEditingLabel && (
                     <div className="absolute inset-0 bg-white/95 dark:bg-base-100/95 rounded-xl z-10 flex items-center justify-center p-4">
                         <div className="flex items-center gap-2 w-full max-w-xs">

@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 pub mod commands;
 pub mod constants;
 pub mod error;
@@ -46,7 +49,7 @@ fn should_enable_tray() -> bool {
     #[cfg(target_os = "linux")]
     {
         if is_wayland_session() && !env_flag_enabled("ANTIGRAVITY_FORCE_TRAY") {
-            // 智能自适应检测：检查系统中是否存在有效的 AppIndicator / StatusNotifier 动态链接库
+            // 智能自适应检测：check系统中是否存在有效的 AppIndicator / StatusNotifier 动态链接库
             let has_appindicator = [
                 "/usr/lib/x86_64-linux-gnu/libayatana-appindicator3.so.1",
                 "/usr/lib/x86_64-linux-gnu/libappindicator3.so.1",
@@ -255,8 +258,8 @@ pub fn run() {
             match modules::config::load_app_config() {
                 Ok(mut config) => {
                     let mut modified = false;
-                    // Headless/docker 默认允许 LAN 访问（绑定 0.0.0.0）
-                    // 若设置 ABV_BIND_LOCAL_ONLY，则仅绑定 127.0.0.1
+                    // Headless/docker default允许 LAN 访问（绑定 0.0.0.0）
+                    // 若set ABV_BIND_LOCAL_ONLY，则仅绑定 127.0.0.1
                     let bind_local_only = std::env::var("ABV_BIND_LOCAL_ONLY")
                         .map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
                         .unwrap_or(false);
@@ -276,7 +279,7 @@ pub fn run() {
                     }
 
                     // [NEW] 支持通过环境变量注入 API Key
-                    // 优先级：ABV_API_KEY > API_KEY > 配置文件
+                    // 优先级：ABV_API_KEY > API_KEY > config文件
                     let env_key = std::env::var("ABV_API_KEY")
                         .or_else(|_| std::env::var("API_KEY"))
                         .ok();
@@ -290,7 +293,7 @@ pub fn run() {
                     }
 
                     // [NEW] 支持通过环境变量注入 Web UI 密码
-                    // 优先级：ABV_WEB_PASSWORD > WEB_PASSWORD > 配置文件
+                    // 优先级：ABV_WEB_PASSWORD > WEB_PASSWORD > config文件
                     let env_web_password = std::env::var("ABV_WEB_PASSWORD")
                         .or_else(|_| std::env::var("WEB_PASSWORD"))
                         .ok();
@@ -304,7 +307,7 @@ pub fn run() {
                     }
 
                     // [NEW] 支持通过环境变量注入鉴权模式
-                    // 优先级：ABV_AUTH_MODE > AUTH_MODE > 配置文件
+                    // 优先级：ABV_AUTH_MODE > AUTH_MODE > config文件
                     let env_auth_mode = std::env::var("ABV_AUTH_MODE")
                         .or_else(|_| std::env::var("AUTH_MODE"))
                         .ok();
@@ -449,63 +452,72 @@ pub fn run() {
                 info!("Tray disabled for this session");
             }
 
+            let is_minimized_launch = std::env::args().any(|arg| arg == "--minimized" || arg == "-m");
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 let _ = window.set_decorations(true);
 
-                let _ = window.show();
-                let _ = window.set_focus();
-                info!("Main window explicitly shown and focused");
+                if !is_minimized_launch {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    info!("Main window explicitly shown and focused");
+                } else {
+                    info!("Started with --minimized: main window kept silently in system tray");
+                }
             }
 
-            // 立即启动管理服务器 (8045)，以便 Web 端能访问
+            // 立即启动管理service器 (8045)，以便 Web 端能访问
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // Load config
-                if let Ok(config) = modules::config::load_app_config() {
-                    let state = handle.state::<commands::proxy::ProxyServiceState>();
-                    let cf_state = handle.state::<commands::cloudflared::CloudflaredState>();
-                    let integration =
-                        crate::modules::integration::SystemManager::Desktop(handle.clone());
+                match modules::config::load_app_config() {
+                    Ok(config) => {
+                        let state = handle.state::<commands::proxy::ProxyServiceState>();
+                        let cf_state = handle.state::<commands::cloudflared::CloudflaredState>();
+                        let integration =
+                            crate::modules::integration::SystemManager::Desktop(handle.clone());
 
-                    // 1. 确保管理后台开启
-                    if let Err(e) = commands::proxy::ensure_admin_server(
-                        config.proxy.clone(),
-                        &state,
-                        integration.clone(),
-                        Arc::new(cf_state.inner().clone()),
-                    )
-                    .await
-                    {
-                        error!("Failed to start admin server: {}", e);
-                    } else {
-                        info!(
-                            "Admin server (port {}) started successfully",
-                            config.proxy.port
-                        );
-                    }
-
-                    // 2. 自动启动转发逻辑
-                    if config.proxy.auto_start {
-                        if let Err(e) = commands::proxy::internal_start_proxy_service(
-                            config.proxy,
+                        // 1. 确保管理后台开启
+                        if let Err(e) = commands::proxy::ensure_admin_server(
+                            config.proxy.clone(),
                             &state,
-                            integration,
+                            integration.clone(),
                             Arc::new(cf_state.inner().clone()),
                         )
                         .await
                         {
-                            error!("Failed to auto-start proxy service: {}", e);
+                            error!("Failed to start admin server: {}", e);
                         } else {
-                            info!("Proxy service auto-started successfully");
+                            info!(
+                                "Admin server (port {}) started successfully",
+                                config.proxy.port
+                            );
+                        }
+
+                        // 2. 自动启动转发逻辑
+                        if config.proxy.auto_start {
+                            if let Err(e) = commands::proxy::internal_start_proxy_service(
+                                config.proxy,
+                                &state,
+                                integration,
+                                Arc::new(cf_state.inner().clone()),
+                            )
+                            .await
+                            {
+                                error!("Failed to auto-start proxy service: {}", e);
+                            } else {
+                                info!("Proxy service auto-started successfully");
+                            }
                         }
                     }
-                } else {
-                    // 配置加载失败不能再被静默吞掉：否则重启后“服务没起来”时无任何痕迹可查。
-                    error!(
-                        "Failed to load app config at startup; admin server and proxy service were NOT started. \
-                         Fix or reset the config file and restart the app."
-                    );
+                    Err(e) => {
+                        // Config: 加载failed不能再被静默吞掉：otherwise重启后“service没起来”时none任何痕迹可查。
+                        error!(
+                            "Failed to load app config at startup: {}. Admin server and proxy service were NOT started. \
+                             Fix or reset the config file and restart the app.",
+                            e
+                        );
+                    }
                 }
             });
 
@@ -522,13 +534,19 @@ pub fn run() {
             modules::ide_scanner::start_toolkit_auto_updater(Some(app.handle().clone()));
             info!("Autonomous Toolkit Extension background updater initialized (Startup + 6h cycle).");
 
+            // Start autonomous RTL and Vazirmatn sentinel for Antigravity IDE and Platform (Startup + auto-patch on update)
+            modules::rtl_sentinel::start_rtl_auto_sentinel(Some(app.handle().clone()));
+            info!("Autonomous RTL and Vazirmatn sentinel initialized (Startup + auto-patch on update).");
+
             // [PHASE 1] 已整合至 Axum 端口 (8045)，不再单独启动 19527 端口
             info!("Management API integrated into main proxy server (port 8045)");
 
-            // 确保开机自启状态与 Windows 注册表 / 系统保持一致并自动修复阻断项
+            // 确保开机自启status与 Windows 注册表 / 系统保持一致并自动修复阻断项
             if let Ok(cfg) = modules::config::load_app_config() {
                 if cfg.auto_launch {
                     let _ = commands::autostart::set_system_autostart(app.handle(), true);
+                    #[cfg(target_os = "windows")]
+                    commands::autostart::fix_windows_autostart_quotes();
                 } else {
                     #[cfg(target_os = "windows")]
                     commands::autostart::sync_windows_startup_approved(false);
@@ -569,6 +587,7 @@ pub fn run() {
             commands::reorder_accounts,
             commands::switch_account,
             commands::clear_account_validation,
+            commands::recheck_account,
             commands::export_accounts,
             // Device fingerprint
             commands::get_device_profiles,
@@ -628,7 +647,9 @@ pub fn run() {
             commands::toggle_proxy_status,
             // Proxy service commands
             commands::proxy::start_proxy_service,
+            commands::proxy::start_proxy,
             commands::proxy::stop_proxy_service,
+            commands::proxy::stop_proxy,
             commands::proxy::get_proxy_status,
             commands::proxy::get_proxy_stats,
             commands::proxy::get_proxy_logs,
@@ -644,16 +665,20 @@ pub fn run() {
             commands::proxy::generate_api_key,
             commands::proxy::reload_proxy_accounts,
             commands::proxy::update_model_mapping,
+            commands::proxy::get_argon_override,
+            commands::proxy::set_argon_override,
             commands::proxy::check_proxy_health,
             commands::proxy::get_proxy_pool_config,
             commands::proxy::fetch_zai_models,
             commands::proxy::get_proxy_scheduling_config,
             commands::proxy::update_proxy_scheduling_config,
             commands::proxy::clear_proxy_session_bindings,
+            commands::proxy::clear_session_bindings,
             commands::proxy::set_preferred_account,
             commands::proxy::get_preferred_account,
             commands::proxy::clear_proxy_rate_limit,
             commands::proxy::clear_all_proxy_rate_limits,
+            commands::proxy::clear_rate_limits,
             commands::proxy::check_proxy_health,
             commands::proxy::scan_local_proxies,
             commands::proxy::test_proxy_connection,
@@ -668,6 +693,7 @@ pub fn run() {
             commands::proxy::start_warp_download,
             commands::proxy::connect_warp_proxy,
             commands::proxy::disconnect_warp_proxy,
+            commands::proxy::proxy_execute_diagnostic_probe,
             // Proxy Pool Binding commands
             commands::proxy_pool::bind_account_proxy,
             commands::proxy_pool::unbind_account_proxy,
@@ -702,10 +728,14 @@ pub fn run() {
             commands::detect_installed_ides,
             commands::install_toolkit_to_ide,
             commands::record_toolkit_heartbeat,
+            commands::get_antigravity_memory_summary,
+            commands::purge_antigravity_memory,
             // Overlay notification HUD commands
             commands::show_overlay_notification,
             commands::hide_overlay_notification,
             commands::get_overlay_payload,
+            commands::focus_target_app,
+            commands::auto_discover_gcp_project_id,
             proxy::cli_sync::get_cli_sync_status,
             proxy::cli_sync::execute_cli_sync,
             proxy::cli_sync::execute_cli_restore,
@@ -763,6 +793,13 @@ pub fn run() {
             commands::get_antigravity_rtl_status,
             commands::patch_antigravity_rtl,
             commands::restore_antigravity_rtl,
+            commands::apply_core_engine_patch,
+            // Skills Ecosystem commands
+            commands::skills::list_installed_skills,
+            commands::skills::read_skill_content,
+            commands::skills::install_skill,
+            commands::skills::uninstall_skill,
+            commands::skills::toggle_skill_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

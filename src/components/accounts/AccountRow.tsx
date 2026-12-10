@@ -1,4 +1,8 @@
-import { ArrowRightLeft, RefreshCw, Trash2, Download, Info, Lock, Ban, Diamond, Gem, Circle, Clock, Check, ToggleLeft, ToggleRight, Fingerprint } from 'lucide-react';
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
+import { ArrowRightLeft, RefreshCw, Trash2, Download, Info, Lock, Ban, Diamond, Gem, Circle, Clock, Check, ToggleLeft, ToggleRight, Fingerprint, AlertTriangle } from 'lucide-react';
 import { Account } from '../../types/account';
 import { getQuotaColor, formatTimeRemaining, getTimeRemainingColor } from '../../utils/format';
 import { cn } from '../../utils/cn';
@@ -26,7 +30,7 @@ interface AccountRowProps {
 
 function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSwitching = false, onSwitch, onRefresh, onViewDetails, onExport, onDelete, onToggleProxy, onViewDevice }: AccountRowProps) {
     const { t } = useTranslation();
-    // [重构] 按优先级查找配额模型
+    // [Refactor] Find quota model by priority
     const geminiProModel = findQuotaModel(account.quota?.models, 'gemini-pro');
     const geminiFlashModel = findQuotaModel(account.quota?.models, 'gemini-flash');
 
@@ -49,11 +53,11 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
     const claudeModel = findQuotaModel(account.quota?.models, 'claude');
     const isDisabled = Boolean(account.disabled);
 
-    // 颜色映射，避免动态类名被 Tailwind purge
+    // Color map to prevent dynamic class purging in Tailwind
     const getColorClass = (percentage: number) => {
         const color = getQuotaColor(percentage);
         switch (color) {
-            case 'success': return 'bg-emerald-500';
+            case 'success': return 'bg-[var(--color-accent)]';
             case 'warning': return 'bg-amber-500';
             case 'error': return 'bg-rose-500';
             default: return 'bg-gray-500';
@@ -63,7 +67,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
     const getTimeColorClass = (resetTime: string | undefined) => {
         const color = getTimeRemainingColor(resetTime);
         switch (color) {
-            case 'success': return 'text-emerald-500 dark:text-emerald-400';
+            case 'success': return 'text-[var(--color-accent)]';
             case 'warning': return 'text-amber-500 dark:text-amber-400';
             default: return 'text-blue-600 dark:text-blue-400';
         }
@@ -76,7 +80,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
             (isRefreshing || isDisabled) && "opacity-70",
             (isDisabled || account.proxy_disabled) && "opacity-60 grayscale bg-slate-50/70 dark:bg-slate-900/40 hover:opacity-85 transition-opacity"
         )}>
-            {/* 序号 */}
+            {/* Index */}
             <td className="pl-6 py-1 w-12">
                 <input
                     type="checkbox"
@@ -87,7 +91,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                 />
             </td>
 
-            {/* 邮箱 */}
+            {/* Email */}
             <td className="px-4 py-1">
                 <div className="flex items-center gap-3">
                     <span className={cn(
@@ -131,10 +135,17 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                             </span>
                         )}
 
-                        {/* 订阅类型徽章 */}
+                        {/* Subscription tier badge */}
                         {account.quota?.subscription_tier && (() => {
                             const tier = account.quota.subscription_tier.toLowerCase();
-                            if (tier.includes('ultra')) {
+                            if (tier.includes('restricted') || tier.includes('3501')) {
+                                return (
+                                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default" title={account.quota.subscription_tier}>
+                                        <AlertTriangle className="w-2.5 h-2.5" />
+                                        {t('accounts.tier.region_blocked', 'REGION BLOCKED')}
+                                    </span>
+                                );
+                            } else if (tier.includes('ultra')) {
                                 return (
                                     <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-purple-600 to-pink-600 text-white text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default">
                                         <Gem className="w-2.5 h-2.5 fill-current" />
@@ -142,15 +153,22 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                     </span>
                                 );
                             } else if (tier.includes('pro')) {
+                                const isTrial = tier.includes('trial');
                                 return (
-                                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default">
+                                    <span className="relative inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default" title={account.quota.subscription_tier}>
                                         <Diamond className="w-2.5 h-2.5 fill-current" />
                                         PRO
+                                        {isTrial && (
+                                            <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-amber-400 text-amber-950 text-[8px] font-black tracking-wider uppercase ml-1 shadow-2xs" title={t('accounts.row.trial_account', "Trial Account")}>
+                                                <svg className="w-2 h-2 fill-current" viewBox="0 0 24 24"><path d="M12 2l2.4 7.4h7.6l-6.2 4.5 2.4 7.4-6.2-4.5-6.2 4.5 2.4-7.4-6.2-4.5h7.6z"/></svg>
+                                                {t('accounts.row.trial', "trial")}
+                                            </span>
+                                        )}
                                     </span>
                                 );
                             } else {
                                 return (
-                                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-400 text-[10px] font-bold shadow-sm border border-gray-200 dark:border-white/10 hover:bg-gray-200 transition-colors cursor-default">
+                                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-400 text-[10px] font-bold shadow-sm border border-gray-200 dark:border-white/10 hover:bg-gray-200 transition-colors cursor-default" title={t('accounts.card.google_ai_free', "Google AI Free")}>
                                         <Circle className="w-2.5 h-2.5" />
                                         FREE
                                     </span>
@@ -161,7 +179,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                 </div>
             </td>
 
-            {/* 模型配额 */}
+            {/* Model quotas */}
             <td className="px-4 py-1">
                 {account.quota?.is_forbidden ? (
                     <div className="flex items-center gap-2 text-xs text-red-500 dark:text-red-400 bg-red-50/50 dark:bg-red-900/10 p-1.5 rounded-lg border border-red-100 dark:border-red-900/30">
@@ -183,7 +201,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                 />
                             )}
                             <div className="relative z-10 w-full flex items-center text-[10px] font-mono leading-none">
-                                <span className="w-[64px] text-gray-500 dark:text-gray-400 font-bold pr-1 flex items-center gap-1" title={geminiProModel ? getModelDisplayName(geminiProModel) : "Gemini Pro"}>
+                                <span className="w-[64px] text-gray-500 dark:text-gray-400 font-bold pr-1 flex items-center gap-1" title={geminiProModel ? getModelDisplayName(geminiProModel) : t('accounts.row.gemini_pro', "Gemini Pro")}>
                                     {(account.protected_models?.includes('gemini-3-pro-high') || account.protected_models?.includes('gemini-3.1-pro-high') || account.protected_models?.includes('gemini-pro')) && <Lock className="w-2.5 h-2.5 text-rose-500 shrink-0 z-10" />}
                                     <span className="truncate">{getModelShortDisplayName(geminiProModel, "G-Pro")}</span>
                                 </span>
@@ -219,7 +237,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                 />
                             )}
                             <div className="relative z-10 w-full flex items-center text-[10px] font-mono leading-none">
-                                <span className="w-[64px] text-gray-500 dark:text-gray-400 font-bold pr-1 flex items-center gap-1" title={geminiFlashModel ? getModelDisplayName(geminiFlashModel) : "Gemini Flash"}>
+                                <span className="w-[64px] text-gray-500 dark:text-gray-400 font-bold pr-1 flex items-center gap-1" title={geminiFlashModel ? getModelDisplayName(geminiFlashModel) : t('accounts.row.gemini_flash', "Gemini Flash")}>
                                     {(account.protected_models?.includes('gemini-3-flash') || account.protected_models?.includes('gemini-flash')) && <Lock className="w-2.5 h-2.5 text-rose-500 shrink-0 z-10" />}
                                     <span className="truncate">{getModelShortDisplayName(geminiFlashModel, "G-Flash")}</span>
                                 </span>
@@ -265,8 +283,8 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                         const isReady = new Date(geminiImageModel.reset_time).getTime() <= Date.now();
                                         const formatted = isReady ? t('common.ready', 'Ready') : formatTimeRemaining(geminiImageModel.reset_time, t('common.ready', 'Ready'));
                                         return (
-                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-emerald-600 dark:text-emerald-400 font-semibold" : getTimeColorClass(geminiImageModel.reset_time))}>
-                                                {isReady ? <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
+                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-[var(--color-accent)] font-semibold" : getTimeColorClass(geminiImageModel.reset_time))}>
+                                                {isReady ? <Check className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--color-accent)' }} strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
                                                 {formatted}
                                             </span>
                                         );
@@ -276,7 +294,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                 </div>
                                 <span className={cn("w-[36px] text-right font-bold transition-colors",
                                     isImageLiveLimited ? (liveImageState.isActive ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400') :
-                                        getQuotaColor(geminiImageModel?.percentage || 0) === 'success' ? 'text-emerald-600 dark:text-emerald-400' :
+                                        getQuotaColor(geminiImageModel?.percentage || 0) === 'success' ? 'text-[var(--color-accent)]' :
                                         getQuotaColor(geminiImageModel?.percentage || 0) === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'
                                 )}>
                                     {isImageLiveLimited ? `${liveImageLimit?.status || 'ERR'}` : (geminiImageModel ? `${geminiImageModel.percentage}%` : '-')}
@@ -293,7 +311,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                 />
                             )}
                             <div className="relative z-10 w-full flex items-center text-[10px] font-mono leading-none">
-                                <span className="w-[64px] text-gray-500 dark:text-gray-400 font-bold pr-1 flex items-center gap-1" title={claudeModel ? getModelDisplayName(claudeModel) : "Claude Series"}>
+                                <span className="w-[64px] text-gray-500 dark:text-gray-400 font-bold pr-1 flex items-center gap-1" title={claudeModel ? getModelDisplayName(claudeModel) : t('accounts.row.claude_series', "Claude Series")}>
                                     {account.protected_models?.includes('claude') && <Lock className="w-2.5 h-2.5 text-rose-500 shrink-0 z-10" />}
                                     <span className="truncate">{getModelShortDisplayName(claudeModel, "Claude")}</span>
                                 </span>
@@ -302,8 +320,8 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                         const isReady = new Date(claudeModel.reset_time).getTime() <= Date.now();
                                         const formatted = isReady ? t('common.ready', 'Ready') : formatTimeRemaining(claudeModel.reset_time, t('common.ready', 'Ready'));
                                         return (
-                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-emerald-600 dark:text-emerald-400 font-semibold" : getTimeColorClass(claudeModel.reset_time))}>
-                                                {isReady ? <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
+                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-[var(--color-accent)] font-semibold" : getTimeColorClass(claudeModel.reset_time))}>
+                                                {isReady ? <Check className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--color-accent)' }} strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
                                                 {formatted}
                                             </span>
                                         );
@@ -323,7 +341,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                 )}
             </td>
 
-            {/* 最后使用 */}
+            {/* Last used */}
             <td className="px-4 py-1">
                 <div className="flex flex-col">
                     <span className="text-xs font-medium text-gray-600 dark:text-gray-400 font-mono whitespace-nowrap">

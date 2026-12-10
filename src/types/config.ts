@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 export interface UpstreamProxyConfig {
     enabled: boolean;
     url: string;
@@ -24,39 +28,43 @@ export interface ProxyConfig {
     thinking_budget?: ThinkingBudgetConfig;
     global_system_prompt?: GlobalSystemPromptConfig;
     image_thinking_mode?: 'enabled' | 'disabled'; // [NEW] 图像思维模式开关
-    only_raw_quota_models?: boolean; // [NEW] 是否只暴露真实配额模型
+    only_raw_quota_models?: boolean; // [NEW] 是否只暴露真实quotamodel
     proxy_pool?: ProxyPoolConfig;
+    ide_argon_override?: {
+        enabled: boolean;
+        tier: 'high' | 'medium' | 'low';
+    };
 }
 
 // ============================================================================
-// Thinking Budget 配置 (控制 AI 深度思考时的 Token 预算)
+// Thinking Budget config (controls token budget for deep thinking)
 // ============================================================================
 
-/** Thinking Budget 处理模式 */
+/** Thinking Budget processing mode */
 export type ThinkingBudgetMode = 'auto' | 'passthrough' | 'custom' | 'adaptive'; // [NEW] 支持自适应模式
 
-/** Thinking Effort 等级 (仅 adaptive 模式) */
+/** Thinking Effort tier (adaptive mode only) */
 export type ThinkingEffort = 'low' | 'medium' | 'high';
 
-/** Thinking Budget 配置 */
+/** Thinking Budget configuration */
 export interface ThinkingBudgetConfig {
-    /** 模式选择 */
+    /** Mode selection */
     mode: ThinkingBudgetMode;
-    /** 自定义固定值（仅在 mode=custom 时生效），范围 1024-65536 */
+    /** Custom fixed budget (mode=custom only), range 1024-65536 */
     custom_value: number;
-    /** 思考强度 (仅在 mode=adaptive 时生效) */
+    /** Thinking intensity (mode=adaptive only) */
     effort?: ThinkingEffort;
 }
 
 // ============================================================================
-// 全局系统提示词配置
+// Global system prompt configuration
 // ============================================================================
 
-/** 全局系统提示词配置 */
+/** Global system prompt configuration */
 export interface GlobalSystemPromptConfig {
-    /** 是否启用 */
+    /** Whether enabled */
     enabled: boolean;
-    /** 提示词内容 */
+    /** System prompt content */
     content: string;
 }
 
@@ -138,25 +146,28 @@ export interface AppConfig {
     antigravity_cli_executable?: string; // [NEW] 手动指定的 Antigravity CLI (agy) 路径
     antigravity_args?: string[]; // [NEW] Antigravity 启动参数
     auto_launch?: boolean; // 开机自动启动
-    auto_check_update?: boolean; // 自动检查更新
-    update_check_interval?: number; // 更新检查间隔（小时）
-    accounts_page_size?: number; // 账号列表每页显示数量,默认 0 表示自动计算
+    auto_check_update?: boolean; // 自动Check for updates
+    update_check_interval?: number; // Update: check间隔（h）
+    accounts_page_size?: number; // account列表每页显示数量,default 0 表示自动计算
     hidden_menu_items?: string[]; // 隐藏的菜单项路径列表
     scheduled_warmup: ScheduledWarmupConfig;
-    quota_protection: QuotaProtectionConfig; // [NEW] 配额保护配置
-    pinned_quota_models: PinnedQuotaModelsConfig; // [NEW] 配额关注列表
-    circuit_breaker: CircuitBreakerConfig; // [NEW] 熔断器配置
+    quota_protection: QuotaProtectionConfig; // [NEW] quota保护config
+    pinned_quota_models: PinnedQuotaModelsConfig; // [NEW] quota关注列表
+    circuit_breaker: CircuitBreakerConfig; // [NEW] 熔断器config
     proxy: ProxyConfig;
     cloudflared: CloudflaredConfig;
-    auto_switch_on_quota?: boolean; // 配额耗尽时自动轮换账号
-    auto_switch_threshold_percentage?: number; // 自动轮换阈值百分比 (默认 5%)
-    overlay_notifications_enabled?: boolean; // 启用悬浮HUD倒计时通知
+    auto_switch_on_quota?: boolean;
+    auto_patch_on_region_error?: boolean; // پچ خودکار هنگام کشف تحریم ریجن // quota耗尽时自动轮换account
+    auto_switch_threshold_percentage?: number; // 自动轮换阈值百分比 (default 5%)
+    overlay_notifications_enabled?: boolean; // enabled悬浮HUD倒计时通知
     overlay_position?: 'top-right' | 'bottom-right' | 'top-left' | 'bottom-left'; // 悬浮窗位置
-    auto_switch_countdown_secs?: number; // 自动轮换倒计时秒数
+    auto_switch_countdown_secs?: number; // 自动轮换倒计时s数
+    navigation_layout?: 'sidebar' | 'topbar'; // 导航布局模式 (Apple macOS Sidebar vs Top Navbar)
+    accent_color?: string; // 7 种 UI 奢华主题高亮色 (seafoam, cyan, violet, amber, rose, emerald, sunset)
 }
 
 // ============================================================================
-// Cloudflared (CF隧道) 类型定义
+// Cloudflared tunnel type definitions
 // ============================================================================
 
 export type TunnelMode = 'quick' | 'auth';
@@ -178,7 +189,7 @@ export interface CloudflaredStatus {
 }
 
 // ============================================================================
-// 代理池类型定义
+// Proxy pool type definitions
 // ============================================================================
 
 export interface ProxyAuth {
@@ -198,7 +209,7 @@ export interface ProxyEntry {
     health_check_url?: string;
     last_check_time?: number;
     is_healthy: boolean;
-    latency?: number; // [NEW] 延迟 (毫秒)
+    latency?: number; // [NEW] 延迟 (毫s)
 }
 
 // export type ProxyPoolMode = 'global' | 'per_account' | 'hybrid'; // [REMOVED]

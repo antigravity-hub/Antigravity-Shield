@@ -1,8 +1,13 @@
+﻿/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 
 
 import {
   ArrowUpDown,
   Bot,
+  Calendar,
   Clock,
   Download,
   LayoutGrid,
@@ -15,6 +20,7 @@ import {
   ToggleRight,
   Trash2,
   Upload,
+  Wrench,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -37,6 +43,7 @@ import { cn } from "../utils/cn";
 import { isTauri } from "../utils/env";
 import { request as invoke } from "../utils/request";
 import { getAccountWeeklyReset, isAccountQuotaExhausted } from "../utils/quota";
+import { reorderAccountsPreservingFamily, clusterAccountsByFamily } from "../utils/familyGroup";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import { CONTAINER_MAX_WIDTH } from "../constants/layout";
@@ -59,7 +66,7 @@ function Accounts() {
     deleteAccounts,
     switchAccount,
     refreshQuota,
-    clearAccountValidation,
+    recheckAccount,
     toggleProxyStatus,
     reorderAccounts,
     warmUpAccounts,
@@ -73,7 +80,7 @@ function Accounts() {
 
   const [searchQuery, setSearchQuery] = useState('');
 
-  // 监听来自 BestAccounts 等组件跳转传来的特定账号 email
+  // 监听来自 BestAccounts 等组件跳转传来的特定account email
   useEffect(() => {
     const targetEmail = (location.state as { email?: string } | null)?.email;
     if (targetEmail) {
@@ -88,7 +95,14 @@ function Accounts() {
     const saved = localStorage.getItem('accounts_view_mode');
     return (saved === 'list' || saved === 'grid') ? saved : 'list';
   });
-  const quotaWindow: QuotaWindow = 'weekly';
+  const [quotaWindow, setQuotaWindow] = useState<QuotaWindow>(() => {
+    const saved = localStorage.getItem('accounts_quota_window');
+    return (saved === '5h' || saved === 'weekly') ? saved : '5h';
+  });
+
+  useEffect(() => {
+    localStorage.setItem('accounts_quota_window', quotaWindow);
+  }, [quotaWindow]);
 
   const [quotaProvider, setQuotaProvider] = useState<QuotaProvider>(() => {
     const saved = localStorage.getItem('accounts_quota_provider');
@@ -188,7 +202,7 @@ function Accounts() {
           showToast(msg, "success");
         } else {
           showToast(
-            t("accounts.warmup_all_triggered", "全量预热任务已触发"),
+            t("accounts.warmup_all_triggered", "Full warmup task triggered"),
             "success",
           );
         }
@@ -224,7 +238,7 @@ function Accounts() {
   const [localPageSize, setLocalPageSize] = useState<number | null>(() => {
     const saved = localStorage.getItem("accounts_page_size");
     return saved ? parseInt(saved) : null;
-  }); // 本地分页大小状态
+  }); // 本地分页大小status
 
   // Save page size preference
   useEffect(() => {
@@ -235,12 +249,12 @@ function Accounts() {
 
   // 动态计算分页条数
   const ITEMS_PER_PAGE = useMemo(() => {
-    // 优先使用本地设置的分页大小
+    // 优先使用本地set的分页大小
     if (localPageSize && localPageSize > 0) {
       return localPageSize;
     }
 
-    // 其次使用用户配置的固定值
+    // 其次使用userconfig的固定值
     if (config?.accounts_page_size && config.accounts_page_size > 0) {
       return config.accounts_page_size;
     }
@@ -250,8 +264,8 @@ function Accounts() {
 
     if (viewMode === "list") {
       const headerHeight = 36; // 缩深后的表头高度
-      const rowHeight = 72; // 包含多行模型信息后的实际行高
-      // 计算能容纳多少行, 默认最低 10 行
+      const rowHeight = 72; // 包含多行modelinfo后的实际行高
+      // 计算能容纳多少行, default最低 10 行
       const autoFitCount = Math.floor(
         (containerSize.height - headerHeight) / rowHeight,
       );
@@ -292,7 +306,7 @@ function Accounts() {
     return accounts.filter((a) => a.email.toLowerCase().includes(lowQuery));
   }, [accounts, searchQuery]);
 
-  // 计算各筛选状态下的数量 (基于搜索结果)
+  // 计算各筛选status下的数量 (基于搜索结果)
   const filterCounts = useMemo(() => {
     return {
       all: searchedAccounts.length,
@@ -309,7 +323,7 @@ function Accounts() {
     };
   }, [searchedAccounts]);
 
-  // 过滤和搜索最终结果
+  // Filter和搜索最终结果
   const filteredAccounts = useMemo(() => {
     let result = searchedAccounts;
 
@@ -363,7 +377,7 @@ function Accounts() {
     }
 
     // 2. Weekly Quota fraction / percentage (0-100)
-    let weeklyQuotaScore = 100;
+    let weeklyQuotaScore = 0;
     let wSum = 0;
     let wCount = 0;
     for (const group of account.quota?.quota_groups || []) {
@@ -378,6 +392,8 @@ function Accounts() {
     }
     if (wCount > 0) {
       weeklyQuotaScore = Math.round(wSum / wCount);
+    } else if (account.quota && account.quota.models && account.quota.models.length > 0) {
+      weeklyQuotaScore = fiveHourScore;
     }
 
     // 3. Weekly reset countdown hours (from getAccountWeeklyReset)
@@ -393,10 +409,11 @@ function Accounts() {
     };
   };
 
-  // 排序逻辑 (Auto Sort: 优先可用账号 -> 排除已耗尽账号排到末尾 -> 5H 剩余配额从高到低 -> 次级按周配额比例 -> 同级按 Weekly Reset 倒计时从多到少)
+  // Sort logic (Auto Sort: 优先可用account -> 排除已耗尽account排到末尾 -> 5H 剩余quota从高到低 -> 次级按周quota比例 -> 同级按 Weekly Reset 倒计时从多到少)
   const sortedAccounts = useMemo(() => {
+    let result: Account[] = [];
     if (!autoSort) {
-      return [...filteredAccounts].sort((a, b) => {
+      result = [...filteredAccounts].sort((a, b) => {
         const isUsableA = !a.disabled && !a.proxy_disabled && !a.quota?.is_forbidden && !a.validation_blocked;
         const isUsableB = !b.disabled && !b.proxy_disabled && !b.quota?.is_forbidden && !b.validation_blocked;
         if (isUsableA !== isUsableB) {
@@ -407,37 +424,46 @@ function Accounts() {
         if (exhA !== exhB) return exhA ? 1 : -1;
         return 0;
       });
+    } else {
+      result = [...filteredAccounts].sort((a, b) => {
+        const scoreA = getAccountQuotaScores(a);
+        const scoreB = getAccountQuotaScores(b);
+
+        // 0. Usable accounts first (disabled/error accounts to the very bottom)
+        if (scoreA.isUsable !== scoreB.isUsable) {
+          return scoreA.isUsable ? -1 : 1;
+        }
+
+        // 0.5. Exhausted accounts (0% 5h and 0% weekly) move to the bottom of usable accounts
+        const exhA = isAccountQuotaExhausted(a);
+        const exhB = isAccountQuotaExhausted(b);
+        if (exhA !== exhB) {
+          return exhA ? 1 : -1;
+        }
+
+        // 1. Primary: 5H Quota percentage (higher is better)
+        if (scoreB.fiveHourScore !== scoreA.fiveHourScore) {
+          return scoreB.fiveHourScore - scoreA.fiveHourScore;
+        }
+
+        // 2. Secondary: Weekly Quota percentage (higher is better)
+        if (scoreB.weeklyQuotaScore !== scoreA.weeklyQuotaScore) {
+          return scoreB.weeklyQuotaScore - scoreA.weeklyQuotaScore;
+        }
+
+        // 3. Tertiary (Tie-breaker): Weekly Reset hours (higher is better: e.g. 162h > 91h > 40h > 22h)
+        return scoreB.weeklyResetHours - scoreA.weeklyResetHours;
+      });
     }
-    return [...filteredAccounts].sort((a, b) => {
-      const scoreA = getAccountQuotaScores(a);
-      const scoreB = getAccountQuotaScores(b);
 
-      // 0. Usable accounts first (disabled/error accounts to the very bottom)
-      if (scoreA.isUsable !== scoreB.isUsable) {
-        return scoreA.isUsable ? -1 : 1;
-      }
-
-      // 0.5. Exhausted accounts (0% 5h and 0% weekly) move to the bottom of usable accounts
-      const exhA = isAccountQuotaExhausted(a);
-      const exhB = isAccountQuotaExhausted(b);
-      if (exhA !== exhB) {
-        return exhA ? 1 : -1;
-      }
-
-      // 1. Primary: 5H Quota percentage (higher is better)
-      if (scoreB.fiveHourScore !== scoreA.fiveHourScore) {
-        return scoreB.fiveHourScore - scoreA.fiveHourScore;
-      }
-
-      // 2. Secondary: Weekly Quota percentage (higher is better)
-      if (scoreB.weeklyQuotaScore !== scoreA.weeklyQuotaScore) {
-        return scoreB.weeklyQuotaScore - scoreA.weeklyQuotaScore;
-      }
-
-      // 3. Tertiary (Tie-breaker): Weekly Reset hours (higher is better: e.g. 162h > 91h > 40h > 22h)
-      return scoreB.weeklyResetHours - scoreA.weeklyResetHours;
-    });
+    return reorderAccountsPreservingFamily(result);
   }, [filteredAccounts, autoSort, quotaProvider]);
+
+  // Full family clustering map so family relationships are preserved across pagination boundaries
+  const { accountFamilyMap } = useMemo(
+    () => clusterAccountsByFamily(sortedAccounts),
+    [sortedAccounts]
+  );
 
   // Pagination Logic
   const paginatedAccounts = useMemo(() => {
@@ -449,7 +475,7 @@ function Accounts() {
     setCurrentPage(page);
   };
 
-  // 清空选择当过滤改变 并重置分页
+  // 清empty选择当过滤改变 并reset分页
   useEffect(() => {
     setSelectedIds(new Set());
     setCurrentPage(1);
@@ -466,7 +492,7 @@ function Accounts() {
   };
 
   const handleToggleAll = () => {
-    // 全选当前页的所有项
+    // 全选current页的所有项
     const currentIds = paginatedAccounts.map((a) => a.id);
     const allSelected = currentIds.every((id) => selectedIds.has(id));
 
@@ -517,17 +543,17 @@ function Accounts() {
       return next;
     });
     try {
-      const targetAcc = accounts.find((a) => a.id === accountId);
-      if (targetAcc?.validation_blocked) {
-        await clearAccountValidation(accountId);
-        await refreshQuota(accountId);
-        showToast(
-          t("accounts.toast.validation_cleared", "Account validation block cleared and refreshed"),
-          "success"
-        );
+      const res = await recheckAccount(accountId);
+      if (res.verdict === 'healthy') {
+        showToast(t("accounts.recheck_success", "Account verified: quota and inference live & healthy!"), "success");
+      } else if (res.verdict === 'tos_violation') {
+        showToast(t("accounts.recheck_tos", "Account is still suspended by Google (TOS violation). Appeal is pending."), "error");
+      } else if (res.verdict === 'validation_required') {
+        showToast(t("accounts.recheck_verification", "Google identity verification challenge required."), "warning");
+      } else if (res.verdict === 'region_restricted') {
+        showToast(t("accounts.recheck_region", "Region restricted: location not supported by Google AI."), "warning");
       } else {
-        await refreshQuota(accountId);
-        showToast(t("common.success"), "success");
+        showToast(`${t("common.error")}: ${res.probe?.message || res.verdict}`, "error");
       }
     } catch (error) {
       showToast(`${t("common.error")}: ${error}`, "error");
@@ -943,7 +969,7 @@ function Accounts() {
       console.error("Import failed:", error);
       showToast(t("accounts.import_fail", { error: String(error) }), "error");
     } finally {
-      // 重置 input,允许重复选择同一文件
+      // Reset:  input,允许重复选择同一文件
       event.target.value = "";
     }
   };
@@ -958,6 +984,23 @@ function Accounts() {
     const account = accounts.find((a) => a.id === accountId);
     if (account) {
       setDeviceAccount(account);
+    }
+  };
+
+  const [isPatching, setIsPatching] = useState(false);
+  const handleRunPatcher = async () => {
+    if (!isTauri()) {
+      showToast(t("patcher.desktop_only", "Patcher is only supported in desktop environment"), "warning");
+      return;
+    }
+    setIsPatching(true);
+    try {
+      const res = await invoke<{ success: boolean; message: string }>("apply_core_engine_patch");
+      showToast(res.message, res.success ? "success" : "warning");
+    } catch (err) {
+      showToast(String(err), "error");
+    } finally {
+      setIsPatching(false);
     }
   };
 
@@ -978,11 +1021,11 @@ function Accounts() {
       {/* Fleet Velocity & Predictive Runway Speedometer Gauge */}
       <FleetVelocityGauge accounts={accounts} currentAccount={currentAccount} className="mb-1" />
 
-      {/* 顶部工具栏: 搜索、过滤和操作按钮 (自适应双行布局，防止溢出) */}
+      {/* Top toolbar: search, filter, and action buttons (自适应双行布局，防止溢出) */}
       <div className="flex-none flex flex-col 2xl:flex-row 2xl:items-center 2xl:justify-between gap-2.5">
-        {/* 第一行: 搜索与过滤视图控制组 */}
+        {/* Row 1: Search and filter view controls */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* 搜索框 */}
+          {/* Search input */}
           <div className="relative flex-none w-36 sm:w-44 lg:w-48 transition-all focus-within:w-56">
             <Search className="absolute left-2.5 top-1/2 transform -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
             <input
@@ -1011,7 +1054,7 @@ function Accounts() {
             )}
           </div>
 
-          {/* 自动排序开关与最后使用时间列显示开关 */}
+          {/* Auto-sort and last-used column toggles */}
           <div className="flex gap-1 bg-gray-100/80 dark:bg-base-200 p-1 rounded-xl shrink-0 items-center border border-gray-200/50 dark:border-white/5">
             <button
               className={cn(
@@ -1033,7 +1076,7 @@ function Accounts() {
               className={cn(
                 "px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 shrink-0",
                 showLastUsed
-                  ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm ring-1 ring-black/5"
+                  ? "bg-white dark:bg-base-100 text-emerald-700 dark:text-[#93e9be] shadow-sm ring-1 ring-black/5"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40",
               )}
               onClick={() => setShowLastUsed(!showLastUsed)}
@@ -1042,18 +1085,18 @@ function Accounts() {
               <Clock className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">{t("accounts.table.last_used", "Last Used")}</span>
               {showLastUsed && (
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#93e9be]"></span>
               )}
             </button>
           </div>
 
-          {/* 视图切换按钮组 */}
+          {/* View mode switcher */}
           <div className="flex gap-1 bg-gray-100 dark:bg-base-200 p-1 rounded-lg shrink-0">
             <button
               className={cn(
                 "p-1.5 rounded-md transition-all",
                 viewMode === "list"
-                  ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm"
+                  ? "bg-white dark:bg-base-100 text-emerald-700 dark:text-[#93e9be] shadow-sm"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
               )}
               onClick={() => setViewMode("list")}
@@ -1065,7 +1108,7 @@ function Accounts() {
               className={cn(
                 "p-1.5 rounded-md transition-all",
                 viewMode === "grid"
-                  ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm"
+                  ? "bg-white dark:bg-base-100 text-emerald-700 dark:text-[#93e9be] shadow-sm"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
               )}
               onClick={() => setViewMode("grid")}
@@ -1075,9 +1118,42 @@ function Accounts() {
             </button>
           </div>
 
-          {/* 模型提供商切换 (Gemini / Claude) */}
+          {/* quota窗口与model族切换控制组 (5H / Weekly & Gemini / Claude) */}
           <div className="flex gap-1 bg-gray-100/80 dark:bg-base-200 p-1 rounded-xl shrink-0 items-center border border-gray-200/50 dark:border-white/5">
-            {/* Gemini / Claude 模型提供商切换 */}
+            {/* 5H 与 Weekly 窗口切换 */}
+            <div className="flex items-center gap-0.5">
+              <button
+                className={cn(
+                  "px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 shrink-0",
+                  quotaWindow === '5h'
+                    ? "bg-white dark:bg-base-100 shadow-sm ring-1 ring-black/5"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
+                )}
+                style={quotaWindow === '5h' ? { color: 'var(--color-accent)' } : undefined}
+                onClick={() => setQuotaWindow('5h')}
+                title={t('accounts.quota_window_5h', '5-Hour Rolling Quota')}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>5H</span>
+              </button>
+              <button
+                className={cn(
+                  "px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 shrink-0",
+                  quotaWindow === 'weekly'
+                    ? "bg-white dark:bg-base-100 shadow-sm ring-1 ring-black/5"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
+                )}
+                style={quotaWindow === 'weekly' ? { color: 'var(--color-accent)' } : undefined}
+                onClick={() => setQuotaWindow('weekly')}
+                title={t('accounts.quota_window_weekly', '7-Day Weekly Quota')}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>{t('accounts.quota_window_weekly_short', 'Weekly')}</span>
+              </button>
+            </div>
+
+            <div className="w-px h-3.5 bg-gray-300 dark:bg-gray-700/80 mx-0.5 shrink-0" />
+            {/* Gemini / Claude model提供商切换 */}
             <div className="flex items-center gap-0.5">
               <button
                 className={cn(
@@ -1089,7 +1165,7 @@ function Accounts() {
                 onClick={() => setQuotaProvider('gemini')}
                 title={t('accounts.provider_gemini_tooltip', 'Gemini Quota & Reset Timers')}
               >
-                <Bot className="w-3.5 h-3.5 text-cyan-500" />
+                <Bot className="w-3.5 h-3.5 text-emerald-500 dark:text-[#93e9be]" />
                 <span className="hidden xl:inline font-medium">Gemini</span>
                 {quotaProvider === 'gemini' && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
@@ -1116,12 +1192,12 @@ function Accounts() {
 
           {/* 过滤按钮组 */}
           <div className="flex gap-0.5 bg-gray-100/80 dark:bg-base-200 p-1 rounded-xl border border-gray-200/50 dark:border-white/5 shrink-0">
-            {/* 全部 */}
+            {/* all */}
             <button
               className={cn(
                 "px-2 md:px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all flex items-center gap-1 md:gap-1.5 whitespace-nowrap shrink-0",
                 filter === 'all'
-                  ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm ring-1 ring-black/5"
+                  ? "bg-white dark:bg-base-100 text-emerald-700 dark:text-[#93e9be] shadow-sm ring-1 ring-black/5"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
               )}
               onClick={() => setFilter('all')}
@@ -1131,7 +1207,7 @@ function Accounts() {
               <span className={cn(
                 "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
                 filter === 'all'
-                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400"
+                  ? "bg-[#93e9be]/20 text-emerald-700 dark:text-[#93e9be]"
                   : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
               )}>
                 {filterCounts.all}
@@ -1143,7 +1219,7 @@ function Accounts() {
               className={cn(
                 "px-2 md:px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all flex items-center gap-1 md:gap-1.5 whitespace-nowrap shrink-0",
                 filter === 'pro'
-                  ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm ring-1 ring-black/5"
+                  ? "bg-white dark:bg-base-100 text-emerald-700 dark:text-[#93e9be] shadow-sm ring-1 ring-black/5"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
               )}
               onClick={() => setFilter('pro')}
@@ -1153,7 +1229,7 @@ function Accounts() {
               <span className={cn(
                 "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
                 filter === 'pro'
-                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400"
+                  ? "bg-[#93e9be]/20 text-emerald-700 dark:text-[#93e9be]"
                   : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
               )}>
                 {filterCounts.pro}
@@ -1165,7 +1241,7 @@ function Accounts() {
               className={cn(
                 "px-2 md:px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all flex items-center gap-1 md:gap-1.5 whitespace-nowrap shrink-0",
                 filter === 'ultra'
-                  ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm ring-1 ring-black/5"
+                  ? "bg-white dark:bg-base-100 text-emerald-700 dark:text-[#93e9be] shadow-sm ring-1 ring-black/5"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
               )}
               onClick={() => setFilter('ultra')}
@@ -1175,7 +1251,7 @@ function Accounts() {
               <span className={cn(
                 "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
                 filter === 'ultra'
-                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400"
+                  ? "bg-[#93e9be]/20 text-emerald-700 dark:text-[#93e9be]"
                   : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
               )}>
                 {filterCounts.ultra}
@@ -1187,7 +1263,7 @@ function Accounts() {
               className={cn(
                 "px-2 md:px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all flex items-center gap-1 md:gap-1.5 whitespace-nowrap shrink-0",
                 filter === 'free'
-                  ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm ring-1 ring-black/5"
+                  ? "bg-white dark:bg-base-100 text-emerald-700 dark:text-[#93e9be] shadow-sm ring-1 ring-black/5"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
               )}
               onClick={() => setFilter('free')}
@@ -1197,7 +1273,7 @@ function Accounts() {
               <span className={cn(
                 "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
                 filter === 'free'
-                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400"
+                  ? "bg-[#93e9be]/20 text-emerald-700 dark:text-[#93e9be]"
                   : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
               )}>
                 {filterCounts.free}
@@ -1206,9 +1282,9 @@ function Accounts() {
           </div>
         </div>
 
-        {/* 第二行: 操作按钮组与数据新鲜度状态 */}
+        {/* 第二行: Action buttons组与data新鲜度status */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* 左侧操作按钮组 */}
+          {/* 左侧Action buttons组 */}
           <div className="flex flex-wrap items-center gap-1.5">
             <AddAccountDialog onAdd={handleAddAccount} showText={false} />
 
@@ -1275,7 +1351,7 @@ function Accounts() {
                   "px-2.5 py-2 text-white text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 shadow-sm",
                   refreshCooldown > 0 
                     ? "bg-gray-400 dark:bg-gray-600 cursor-not-allowed opacity-80" 
-                    : "bg-blue-500 hover:bg-blue-600 active:scale-95"
+                    : "bg-emerald-600 hover:bg-emerald-700 dark:bg-[#129a5f] dark:hover:bg-emerald-600 active:scale-95"
                 )}
                 onClick={handleRefreshClick}
                 title={
@@ -1304,7 +1380,7 @@ function Accounts() {
               title={
                 selectedIds.size > 0
                   ? t("accounts.warmup_selected", { count: selectedIds.size })
-                  : t("accounts.warmup_all", "一键预热所有账号")
+                  : t("accounts.warmup_all", "Warm Up All Accounts")
               }
             >
               <Sparkles
@@ -1315,7 +1391,7 @@ function Accounts() {
                   ? t("common.loading")
                   : selectedIds.size > 0
                     ? t("accounts.warmup_selected", { count: selectedIds.size })
-                    : t("accounts.warmup_all", "一键预热")}
+                    : t("accounts.warmup_all", "Warm Up All")}
               </span>
             </button>
 
@@ -1344,13 +1420,13 @@ function Accounts() {
             >
               <Sparkles className={cn("w-3.5 h-3.5", isAutoWarmEnabled ? "text-orange-500 fill-orange-500/20" : "text-gray-400")} />
               <span className="font-semibold">
-                Auto-Warm
+                {t('accounts.page.auto_warm', "Auto-Warm")}
               </span>
               <span className={cn(
                 "text-[10px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider",
                 isAutoWarmEnabled ? "bg-orange-500 text-white" : "bg-gray-300 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
               )}>
-                {isAutoWarmEnabled ? "ON" : "OFF"}
+                {isAutoWarmEnabled ? t('accounts.page.on', "ON") : t('accounts.page.off', "OFF")}
               </span>
               <span className={cn(
                 "w-2 h-2 rounded-full",
@@ -1399,9 +1475,21 @@ function Accounts() {
                   : t("common.export")}
               </span>
             </button>
+
+            <button
+              className="px-2.5 py-2 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-medium rounded-lg hover:bg-amber-500/10 transition-colors flex items-center gap-1.5"
+              onClick={handleRunPatcher}
+              disabled={isPatching}
+              title={t("patcher.tooltip", "Bypass Region Block for Antigravity IDE")}
+            >
+              <Wrench className={cn("w-3.5 h-3.5", isPatching && "animate-spin")} />
+              <span className="hidden xl:inline">
+                {isPatching ? t("patcher.patching", "Patching...") : t("patcher.btn", "Bypass Region Block")}
+              </span>
+            </button>
           </div>
 
-          {/* 右侧: 数据新鲜度指示器 (Data Freshness Indicator) */}
+          {/* 右侧: data新鲜度指示器 (Data Freshness Indicator) */}
           <div 
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-100/90 dark:bg-slate-800/90 border border-gray-200/60 dark:border-slate-600/40 text-[11px] font-medium text-gray-500 dark:text-slate-300 select-none shadow-2xs shrink-0 ml-auto"
             title={t("accounts.sync_freshness.tooltip", "Live status verified against Google Cloud Code upstream")}
@@ -1419,7 +1507,7 @@ function Accounts() {
         </div>
       </div>
 
-      {/* 账号列表内容区域 */}
+      {/* Account list content area */}
       <div className="flex-1 min-h-0 relative" ref={containerRef}>
         {viewMode === "list" ? (
           <div className="h-full bg-white dark:bg-base-100 rounded-2xl shadow-sm border border-gray-100 dark:border-base-200 flex flex-col overflow-hidden">
@@ -1452,6 +1540,8 @@ function Accounts() {
                 quotaWindow={quotaWindow}
                 quotaProvider={quotaProvider}
                 showLastUsed={showLastUsed}
+                autoSort={autoSort}
+                accountFamilyMap={accountFamilyMap}
               />
             </div>
           </div>
@@ -1482,12 +1572,13 @@ function Accounts() {
               onViewError={(id: string) => setErrorAccountId(id)}
               quotaWindow={quotaWindow}
               quotaProvider={quotaProvider}
+              accountFamilyMap={accountFamilyMap}
             />
           </div>
         )}
       </div>
 
-      {/* 极简分页 - 无边框浮动样式 */}
+      {/* 极简分页 - none边框浮动样式 */}
       {filteredAccounts.length > 0 && (
         <div className="flex-none">
           <Pagination
@@ -1498,7 +1589,7 @@ function Accounts() {
             itemsPerPage={ITEMS_PER_PAGE}
             onPageSizeChange={(newSize) => {
               setLocalPageSize(newSize);
-              setCurrentPage(1); // 重置到第一页
+              setCurrentPage(1); // Reset: 到第一页
             }}
             pageSizeOptions={[10, 20, 50, 100]}
           />
@@ -1584,30 +1675,29 @@ function Accounts() {
         isOpen={isWarmupConfirmOpen}
         title={
           selectedIds.size > 0
-            ? t("accounts.dialog.batch_warmup_title", "批量手动预热")
-            : t("accounts.dialog.warmup_all_title", "全量手动预热")
+            ? t("accounts.dialog.batch_warmup_title", "Batch Manual Warmup")
+            : t("accounts.dialog.warmup_all_title", "Full Manual Warmup")
         }
         message={
           selectedIds.size > 0
             ? t(
               "accounts.dialog.batch_warmup_msg",
-              "确定要为选中的 {{count}} 个账号立即触发预热吗？",
-              { count: selectedIds.size },
+              { count: selectedIds.size, defaultValue: "Are you sure you want to trigger warmup for {{count}} selected accounts?" },
             )
             : t(
               "accounts.dialog.warmup_all_msg",
-              "确定要立即为所有符合条件的账号触发预热任务吗？这将向 Google 服务发送极小流量。",
+              { defaultValue: "Trigger warmup for all eligible accounts? This sends minimal traffic to Google services." },
             )
         }
         type="confirm"
-        confirmText={t("accounts.warmup_now", "立即预热")}
+        confirmText={t("accounts.warmup_now", "Warm Up Now")}
         isDestructive={false}
         onConfirm={handleWarmupAll}
         onCancel={() => setIsWarmupConfirmOpen(false)}
       />
 
 
-      {/* 账号错误详情弹窗 */}
+      {/* accounterror详情弹窗 */}
       <AccountErrorDialog
         account={accounts.find(a => a.id === errorAccountId) || null}
         onClose={() => setErrorAccountId(null)}

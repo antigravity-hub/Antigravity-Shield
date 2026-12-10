@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Flame, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -78,23 +82,47 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
         return 4;
     };
 
-    // Color definitions for light / dark modes
-    const getCellColor = (level: number, isSelected: boolean): string => {
+    // Color definitions with dynamic accent styling
+    const getCellStyle = (level: number, isSelected: boolean): React.CSSProperties | undefined => {
         if (isSelected) {
-            return 'bg-amber-400 dark:bg-amber-400 ring-2 ring-amber-500 scale-125 z-10 shadow-md';
+            return undefined;
         }
         switch (level) {
             case 1:
-                return 'bg-emerald-200 dark:bg-emerald-950/80 border border-emerald-300 dark:border-emerald-800/60 hover:ring-1 hover:ring-emerald-400';
+                return {
+                    backgroundColor: 'rgba(var(--color-accent-rgb), 0.22)',
+                    borderColor: 'rgba(var(--color-accent-rgb), 0.35)',
+                };
             case 2:
-                return 'bg-emerald-350 bg-[#6ee7b7] dark:bg-emerald-800 border border-emerald-400 dark:border-emerald-700 hover:ring-1 hover:ring-emerald-400';
+                return {
+                    backgroundColor: 'rgba(var(--color-accent-rgb), 0.48)',
+                    borderColor: 'rgba(var(--color-accent-rgb), 0.65)',
+                };
             case 3:
-                return 'bg-emerald-500 dark:bg-emerald-600 hover:ring-1 hover:ring-emerald-300 shadow-xs';
+                return {
+                    backgroundColor: 'rgba(var(--color-accent-rgb), 0.78)',
+                    borderColor: 'var(--color-accent)',
+                    boxShadow: '0 1px 3px -1px var(--color-accent-glow)',
+                };
             case 4:
-                return 'bg-emerald-700 dark:bg-emerald-400 text-white shadow-sm hover:ring-1 hover:ring-emerald-200';
+                return {
+                    backgroundColor: 'var(--color-primary-btn)',
+                    borderColor: 'var(--color-accent)',
+                    boxShadow: '0 2px 6px -1px var(--color-accent-glow)',
+                };
             default:
-                return 'bg-gray-100 dark:bg-gray-800/60 border border-gray-200/50 dark:border-gray-700/40 hover:border-gray-400 dark:hover:border-gray-600';
+                return undefined;
         }
+    };
+
+    const getCellClass = (level: number, isSelected: boolean): string => {
+        if (isSelected) {
+            return 'bg-amber-400 dark:bg-amber-400 ring-2 ring-amber-500 scale-125 z-10 shadow-md';
+        }
+        if (level === 0) {
+            return 'bg-gray-100 dark:bg-gray-800/60 border border-gray-200/50 dark:border-gray-700/40 hover:border-gray-400 dark:hover:border-gray-600';
+        }
+        return 'border transition-all hover:scale-125 hover:z-10';
     };
 
     // Generate weeks matrix for the selected year (Sunday to Saturday, 52/53 weeks)
@@ -201,11 +229,11 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
             {/* Header: Title + Year Navigator + View Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
-                    <Flame className="w-5 h-5 text-emerald-500" />
+                    <Flame className="w-5 h-5" style={{ color: 'var(--color-accent)' }} />
                     <h2 className="text-base font-semibold text-gray-800 dark:text-white flex items-center gap-2">
                         {t('token_stats.heatmap_title', 'Annual Activity Heatmap')}
                         <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
-                            ({yearSummary.activeDays} days active, {formatNumber(yearSummary.total)} tokens)
+                            ({yearSummary.activeDays} {t('token_stats.heatmap.days_active', "days active,")} {formatNumber(yearSummary.total)} {t('token_stats.heatmap.tokens', "tokens)")}
                         </span>
                     </h2>
                 </div>
@@ -290,13 +318,13 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
                         <div className="flex">
                             {/* Day labels (Sun, Tue, Thu, Sat) */}
                             <div className="flex flex-col justify-between text-[9px] text-gray-400 dark:text-gray-500 pr-1.5 py-0.5 w-6 select-none leading-none">
-                                <span>Sun</span>
-                                <span className="opacity-0">Mon</span>
-                                <span>Tue</span>
-                                <span className="opacity-0">Wed</span>
-                                <span>Thu</span>
-                                <span className="opacity-0">Fri</span>
-                                <span>Sat</span>
+                                <span>{t('token_stats.heatmap.sun', "Sun")}</span>
+                                <span className="opacity-0">{t('token_stats.heatmap.mon', "Mon")}</span>
+                                <span>{t('token_stats.heatmap.tue', "Tue")}</span>
+                                <span className="opacity-0">{t('token_stats.heatmap.wed', "Wed")}</span>
+                                <span>{t('token_stats.heatmap.thu', "Thu")}</span>
+                                <span className="opacity-0">{t('token_stats.heatmap.fri', "Fri")}</span>
+                                <span>{t('token_stats.heatmap.sat', "Sat")}</span>
                             </div>
 
                             {/* 53 Column Weeks */}
@@ -331,9 +359,10 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
                                                         }
                                                     }}
                                                     className={cn(
-                                                        "w-3 h-3 rounded-xs cursor-pointer transition-all",
-                                                        getCellColor(level, isSelected)
+                                                        "w-3 h-3 rounded-xs cursor-pointer",
+                                                        getCellClass(level, isSelected)
                                                     )}
+                                                    style={getCellStyle(level, isSelected)}
                                                 />
                                             );
                                         })}
@@ -351,18 +380,30 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
                             return (
                                 <div
                                     key={wk.weekIndex}
-                                    title={`Week ${wk.weekIndex} (${wk.dateRange})\nTotal: ${formatNumber(wk.total_tokens)} tokens\nInput: ${formatNumber(wk.input_tokens)}\nOutput: ${formatNumber(wk.output_tokens)}`}
+                                    title={t('token_stats.weekly_tooltip', {
+                                        week: wk.weekIndex,
+                                        dateRange: wk.dateRange,
+                                        total: formatNumber(wk.total_tokens),
+                                        input: formatNumber(wk.input_tokens),
+                                        output: formatNumber(wk.output_tokens),
+                                        defaultValue: 'Week {{week}} ({{dateRange}})\nTotal: {{total}} tokens\nInput: {{input}}\nOutput: {{output}}'
+                                    })}
                                     className={cn(
                                         "flex flex-col p-2 rounded-lg border text-center transition-all cursor-default",
-                                        wk.total_tokens > 0
-                                            ? "bg-emerald-500/10 border-emerald-500/30 dark:bg-emerald-950/20 dark:border-emerald-800/40"
-                                            : "bg-gray-50 border-gray-200/50 dark:bg-gray-800/40 dark:border-gray-700/40 opacity-50"
+                                        wk.total_tokens === 0 && "bg-gray-50 border-gray-200/50 dark:bg-gray-800/40 dark:border-gray-700/40 opacity-50"
                                     )}
+                                    style={wk.total_tokens > 0 ? {
+                                        backgroundColor: 'var(--color-badge-bg)',
+                                        borderColor: 'var(--color-badge-border)',
+                                    } : undefined}
                                 >
                                     <span className="text-[10px] font-mono text-gray-400 dark:text-gray-500">
                                         W{wk.weekIndex}
                                     </span>
-                                    <span className="text-xs font-mono font-bold text-gray-800 dark:text-gray-200 mt-1">
+                                    <span 
+                                        className="text-xs font-mono font-bold mt-1"
+                                        style={wk.total_tokens > 0 ? { color: 'var(--color-accent)' } : undefined}
+                                    >
                                         {formatNumber(wk.total_tokens)}
                                     </span>
                                 </div>
@@ -380,9 +421,12 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
                             {selectedDate}:
                         </span>
                         {activityMap.get(selectedDate) ? (
-                            <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                                {formatNumber(activityMap.get(selectedDate)!.total_tokens)} tokens (
-                                {formatNumber(activityMap.get(selectedDate)!.input_tokens)} in / {formatNumber(activityMap.get(selectedDate)!.output_tokens)} out)
+                            <span 
+                                className="font-mono font-bold"
+                                style={{ color: 'var(--color-accent)' }}
+                            >
+                                {formatNumber(activityMap.get(selectedDate)!.total_tokens)} {t('token_stats.heatmap.tokens_2', "tokens (")}
+                                {formatNumber(activityMap.get(selectedDate)!.input_tokens)} {t('token_stats.heatmap.in', "in /")} {formatNumber(activityMap.get(selectedDate)!.output_tokens)} {t('token_stats.heatmap.out', "out)")}
                             </span>
                         ) : (
                             <span>{t('token_stats.heatmap_no_activity', 'No token activity')}</span>
@@ -391,7 +435,7 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
                             onClick={() => onSelectDate && onSelectDate(null)}
                             className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-500 hover:text-gray-700 ml-1"
                         >
-                            ✕ Clear
+                            {t('token_stats.heatmap.clear', "✕ Clear")}
                         </button>
                     </div>
                 ) : (
@@ -400,14 +444,14 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({
                     </span>
                 )}
 
-                {/* GitHub Level Legend */}
+                {/* Dynamic Accent Level Legend */}
                 <div className="flex items-center gap-1.5">
                     <span className="text-[10px]">{t('token_stats.heatmap_less', 'Less')}</span>
-                    <div className="w-2.5 h-2.5 rounded-xs bg-gray-100 dark:bg-gray-800 border border-gray-200/50 dark:border-gray-700/50" />
-                    <div className="w-2.5 h-2.5 rounded-xs bg-emerald-200 dark:bg-emerald-950/80 border border-emerald-300 dark:border-emerald-800/60" />
-                    <div className="w-2.5 h-2.5 rounded-xs bg-[#6ee7b7] dark:bg-emerald-800 border border-emerald-400 dark:border-emerald-700" />
-                    <div className="w-2.5 h-2.5 rounded-xs bg-emerald-500 dark:bg-emerald-600" />
-                    <div className="w-2.5 h-2.5 rounded-xs bg-emerald-700 dark:bg-emerald-400" />
+                    <div className="w-2.5 h-2.5 rounded-xs bg-gray-100 dark:bg-gray-800/60 border border-gray-200/50 dark:border-gray-700/50" />
+                    <div className="w-2.5 h-2.5 rounded-xs border" style={{ backgroundColor: 'rgba(var(--color-accent-rgb), 0.22)', borderColor: 'rgba(var(--color-accent-rgb), 0.35)' }} />
+                    <div className="w-2.5 h-2.5 rounded-xs border" style={{ backgroundColor: 'rgba(var(--color-accent-rgb), 0.48)', borderColor: 'rgba(var(--color-accent-rgb), 0.65)' }} />
+                    <div className="w-2.5 h-2.5 rounded-xs border" style={{ backgroundColor: 'rgba(var(--color-accent-rgb), 0.78)', borderColor: 'var(--color-accent)' }} />
+                    <div className="w-2.5 h-2.5 rounded-xs border" style={{ backgroundColor: 'var(--color-primary-btn)', borderColor: 'var(--color-accent)' }} />
                     <span className="text-[10px]">{t('token_stats.heatmap_more', 'More')}</span>
                 </div>
             </div>

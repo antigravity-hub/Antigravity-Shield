@@ -1,9 +1,12 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 // Autostart 命令
 use tauri::Emitter;
 use tauri_plugin_autostart::ManagerExt;
 
 #[cfg(target_os = "windows")]
-const STARTUP_APPS: &[&str] = &["Antigravity Shield", "Antigravity Tools"];
+const STARTUP_APPS: &[&str] = &["Antigravity Shield", "Antigravity Tools", "antigravity-shield"];
 
 /// Synchronizes Windows Task Manager's StartupApproved registry entry.
 /// Windows 10/11 uses HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run
@@ -46,6 +49,33 @@ pub fn sync_windows_startup_approved(enable: bool) {
     }
 }
 
+/// Enforces quotes around executable paths in HKCU\...\Run.
+/// When paths contain spaces (e.g. "D:\Program Files\..."), unquoted registry keys
+/// cause Windows Explorer to fail launching on boot (attempting to launch "D:\Program.exe").
+#[cfg(target_os = "windows")]
+pub fn fix_windows_autostart_quotes() {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let subkey_path = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    if let Ok(key) = hkcu.open_subkey_with_flags(subkey_path, KEY_READ | KEY_WRITE) {
+        for &app_name in STARTUP_APPS {
+            if let Ok(val) = key.get_value::<String, _>(app_name) {
+                if !val.starts_with('"') && val.contains(' ') {
+                    if let Some(exe_idx) = val.to_lowercase().find(".exe") {
+                        let exe_path = &val[..exe_idx + 4];
+                        let args = &val[exe_idx + 4..];
+                        let quoted = format!("\"{}\"{}", exe_path, args);
+                        let _ = key.set_value(app_name, &quoted);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Applies auto-launch state to the underlying operating system.
 pub fn set_system_autostart(app: &tauri::AppHandle, enable: bool) -> Result<(), String> {
     let manager = app.autolaunch();
@@ -53,30 +83,33 @@ pub fn set_system_autostart(app: &tauri::AppHandle, enable: bool) -> Result<(), 
     if enable {
         manager
             .enable()
-            .map_err(|e| format!("启用自动启动失败: {}", e))?;
+            .map_err(|e| format!("enabled自动启动failed: {}", e))?;
 
         #[cfg(target_os = "windows")]
-        sync_windows_startup_approved(true);
+        {
+            sync_windows_startup_approved(true);
+            fix_windows_autostart_quotes();
+        }
 
-        crate::modules::logger::log_info("已启用系统开机自动启动并同步注册表批准状态");
+        crate::modules::logger::log_info("已enabled系统开机自动启动并同步注册表批准status与引号转义");
     } else {
         match manager.disable() {
             Ok(_) => {
                 #[cfg(target_os = "windows")]
                 sync_windows_startup_approved(false);
 
-                crate::modules::logger::log_info("已禁用开机自动启动");
+                crate::modules::logger::log_info("已disabled开机自动启动");
             }
             Err(e) => {
                 let err_msg = e.to_string();
-                // 在 Windows 上，如果注册表项不存在，disable() 会返回 "系统找不到指定的文件" (os error 2)
+                // 在 Windows 上，如果注册表项不存在，disable() 会return "系统找不到指定的文件" (os error 2)
                 if err_msg.contains("os error 2") || err_msg.contains("找不到指定的文件") {
                     #[cfg(target_os = "windows")]
                     sync_windows_startup_approved(false);
 
-                    crate::modules::logger::log_info("开机自启项已不存在，视为禁用成功");
+                    crate::modules::logger::log_info("开机自启项已不存在，视为disabledsuccess");
                 } else {
-                    return Err(format!("禁用自动启动失败: {}", e));
+                    return Err(format!("disabled自动启动failed: {}", e));
                 }
             }
         }
@@ -89,7 +122,7 @@ pub fn set_system_autostart(app: &tauri::AppHandle, enable: bool) -> Result<(), 
 pub async fn toggle_auto_launch(app: tauri::AppHandle, enable: bool) -> Result<(), String> {
     set_system_autostart(&app, enable)?;
 
-    // 同步持久化到 gui_config.json
+    // Synchronize持久化到 gui_config.json
     if let Ok(mut config) = crate::modules::config::load_app_config() {
         if config.auto_launch != enable {
             config.auto_launch = enable;

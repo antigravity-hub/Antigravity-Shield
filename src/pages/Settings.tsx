@@ -1,4 +1,9 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { Save, Github, User, ExternalLink, RefreshCw, Heart, LayoutDashboard, Users, Network, Activity, BarChart3, Settings as SettingsIcon, Lock, CheckCircle2, Globe, Sparkles, Loader2, RotateCcw, Zap, Bell } from 'lucide-react';
 import { request as invoke } from '../utils/request';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -26,19 +31,21 @@ import { APP_VERSION, getAppVersion } from '../constants/version';
 import { CONTAINER_MAX_WIDTH } from '../constants/layout';
 import { copyToClipboard } from '../utils/clipboard';
 import AntigravityRtlCard from '../components/settings/AntigravityRtlCard';
+import AntigravityCorePatcherCard from '../components/settings/AntigravityCorePatcherCard';
+import { ACCENT_COLORS, DEFAULT_ACCENT_COLOR } from '../constants/accents';
 
 
 function Settings() {
     const { t, i18n } = useTranslation();
-    const { config, loadConfig, saveConfig, updateLanguage, updateTheme } = useConfigStore();
+    const { config, loadConfig, saveConfig, updateLanguage, updateTheme, updateNavigationLayout, updateAccentColor } = useConfigStore();
     const { enable, disable, isEnabled } = useDebugConsole();
     const { openModal: openSupportModal } = useSupportModalStore();
     const { accounts, currentAccount } = useAccountStore();
     const [activeTab, setActiveTab] = useState<'general' | 'account' | 'proxy' | 'advanced' | 'debug' | 'about'>('general');
     const [appVersion, setAppVersion] = useState<string>(APP_VERSION);
     const [formData, setFormData] = useState<AppConfig>({
-        language: 'zh',
-        theme: 'system',
+        language: 'en',
+        theme: 'dark',
         auto_refresh: false,
         refresh_interval: 10,
         auto_sync: false,
@@ -91,7 +98,7 @@ function Settings() {
             enabled: false,
             backoff_steps: [30, 60, 120, 300, 600]
         },
-        hidden_menu_items: [],  // 菜单显示设置：默认不隐藏任何菜单项
+        hidden_menu_items: [],  // 菜单显示set：default不隐藏任何菜单项
 
     });
 
@@ -129,12 +136,12 @@ function Settings() {
     useEffect(() => {
         loadConfig();
 
-        // 获取真实数据目录路径
+        // Get: 真实data目录路径
         invoke<string>('get_data_dir_path')
             .then(path => setDataDirPath(path))
             .catch(err => console.error('Failed to get data dir:', err));
 
-        // 加载更新设置
+        // 加载updateset
         invoke<{ auto_check: boolean; last_check_time: number; check_interval_hours: number }>('get_update_settings')
             .then(settings => {
                 setFormData(prev => ({
@@ -145,14 +152,14 @@ function Settings() {
             })
             .catch(err => console.error('Failed to load update settings:', err));
 
-        // 获取真实的开机自启状态
+        // Get: 真实的开机自启status
         invoke<boolean>('is_auto_launch_enabled')
             .then(enabled => {
                 setFormData(prev => ({ ...prev, auto_launch: enabled }));
             })
             .catch(err => console.error('Failed to get auto launch status:', err));
 
-        // 获取应用真实版本号
+        // Get: 应用真实版本号
         getAppVersion().then(v => setAppVersion(v));
 
         // 检测是否通过 Homebrew Cask 安装 (仅 Tauri 环境)
@@ -166,18 +173,20 @@ function Settings() {
 
     useEffect(() => {
         if (config) {
+            const savedLayout = (typeof window !== 'undefined' ? localStorage.getItem('antigravity_navigation_layout') : null) as 'sidebar' | 'topbar' | null;
             setFormData(prev => ({
                 ...config,
-                auto_launch: prev.auto_launch !== undefined ? prev.auto_launch : (config.auto_launch ?? false),
+                navigation_layout: config.navigation_layout || savedLayout || 'sidebar',
+                auto_launch: prev.auto_launch !== undefined ? prev.auto_launch : (config.auto_launch ?? true),
             }));
         }
     }, [config]);
 
-    // 删除自动启用调试控制台的逻辑 - 改为用户手动控制
+    // Delete: 自动enabled调试控制台的逻辑 - 改为user手动控制
 
     const handleSave = async () => {
         try {
-            // 校验：如果启用了上游代理但没有填写地址，给出提示
+            // 校验：如果enabled了上游代理但没有填写地址，给出hint
             const proxyEnabled = formData.proxy?.upstream_proxy?.enabled;
             const proxyUrl = formData.proxy?.upstream_proxy?.url?.trim();
             if (proxyEnabled && !proxyUrl) {
@@ -188,7 +197,7 @@ function Settings() {
             await saveConfig(formData);
             showToast(t('common.saved'), 'success');
 
-            // 如果修改了代理配置，提示用户需要重启
+            // If 修改了代理config，hintuser需要重启
             if (proxyEnabled && proxyUrl) {
                 showToast(t('proxy.config.upstream_proxy.restart_hint'), 'info');
             }
@@ -580,64 +589,40 @@ function Settings() {
     return (
         <div className="h-full w-full overflow-y-auto">
             <div className={`p-5 space-y-4 ${CONTAINER_MAX_WIDTH}`}>
-                {/* 顶部工具栏：Tab 导航和保存按钮 */}
+                {/* 顶部工具栏：Tab 导航和save按钮 */}
                 <div className="flex justify-between items-center">
-                    {/* Tab 导航 - 采用顶部导航栏样式：外层灰色容器 */}
-                    <div className="flex items-center gap-1 bg-gray-100 dark:bg-base-200 rounded-full p-1 w-fit">
-                        <button
-                            className={`px-6 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'general'
-                                ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
-                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                }`}
-                            onClick={() => setActiveTab('general')}
-                        >
-                            {t('settings.tabs.general')}
-                        </button>
-                        <button
-                            className={`px-6 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'account'
-                                ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
-                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                }`}
-                            onClick={() => setActiveTab('account')}
-                        >
-                            {t('settings.tabs.account')}
-                        </button>
-                        <button
-                            className={`px-6 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'proxy'
-                                ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
-                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                }`}
-                            onClick={() => setActiveTab('proxy')}
-                        >
-                            {t('settings.tabs.proxy')}
-                        </button>
-                        <button
-                            className={`px-6 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'advanced'
-                                ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
-                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                }`}
-                            onClick={() => setActiveTab('advanced')}
-                        >
-                            {t('settings.tabs.advanced')}
-                        </button>
-                        <button
-                            className={`px-6 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'debug'
-                                ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
-                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                }`}
-                            onClick={() => setActiveTab('debug')}
-                        >
-                            {t('settings.tabs.debug')}
-                        </button>
-                        <button
-                            className={`px-6 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'about'
-                                ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
-                                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                                }`}
-                            onClick={() => setActiveTab('about')}
-                        >
-                            {t('settings.tabs.about')}
-                        </button>
+                    {/* Tab 导航 - Apple iOS 玻璃拟态滑动胶囊 */}
+                    <div className="relative flex flex-wrap items-center gap-1 bg-gray-100/90 dark:bg-base-200/90 rounded-full p-1 w-fit border border-gray-200/60 dark:border-base-300/60 shadow-inner">
+                        {[
+                            { id: 'general' as const, label: t('settings.tabs.general') },
+                            { id: 'account' as const, label: t('settings.tabs.account') },
+                            { id: 'proxy' as const, label: t('settings.tabs.proxy') },
+                            { id: 'advanced' as const, label: t('settings.tabs.advanced') },
+                            { id: 'debug' as const, label: t('settings.tabs.debug') },
+                            { id: 'about' as const, label: t('settings.tabs.about') },
+                        ].map((tab) => {
+                            const isActive = activeTab === tab.id;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`relative px-5 py-2 rounded-full text-sm font-semibold select-none transition-colors duration-150 ${
+                                        isActive
+                                            ? 'text-gray-900 dark:text-gray-100'
+                                            : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                                    }`}
+                                >
+                                    {isActive && (
+                                        <motion.div
+                                            layoutId="activeSettingsTabPill"
+                                            transition={{ type: 'spring', damping: 28, stiffness: 350, mass: 0.8 }}
+                                            className="absolute inset-0 bg-white dark:bg-gray-700/90 rounded-full shadow-xs border border-gray-200/60 dark:border-gray-600/60"
+                                        />
+                                    )}
+                                    <span className="relative z-10">{tab.label}</span>
+                                </button>
+                            );
+                        })}
                     </div>
 
                     <button
@@ -649,11 +634,20 @@ function Settings() {
                     </button>
                 </div>
 
-                {/* 设置表单 */}
+                {/* set表单 - Apple iOS 弹簧平滑切换 */}
                 <div className="bg-white dark:bg-base-100 rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-base-200">
-                    {/* 通用设置 */}
-                    {activeTab === 'general' && (
-                        <div className="space-y-6">
+                    <AnimatePresence mode="wait">
+                        <motion.div
+                            key={activeTab}
+                            initial={{ opacity: 0, y: 8, scale: 0.996 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -6, scale: 0.996 }}
+                            transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.75 }}
+                            className="w-full will-change-[transform,opacity]"
+                        >
+                            {/* 通用set */}
+                            {activeTab === 'general' && (
+                                <div className="space-y-6">
                             <h2 className="text-lg font-semibold text-gray-900 dark:text-base-content">{t('settings.general.title')}</h2>
 
                             {/* 语言选择 */}
@@ -681,7 +675,7 @@ function Settings() {
                                     <option value="ar">العربية</option>
                                     <option value="es">Español</option>
                                     <option value="my">Bahasa Melayu</option>
-                                    <option value="fa">Persian</option>
+                                    <option value="fa">فارسی</option>
                                 </select>
                             </div>
 
@@ -703,13 +697,66 @@ function Settings() {
                                 </select>
                             </div>
 
+                            {/* UI 奢华主题高亮色选择器 */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('theme.choose_accent')}</label>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                                    {ACCENT_COLORS.map((accent) => {
+                                        const currentAccent = formData.accent_color ?? config?.accent_color ?? DEFAULT_ACCENT_COLOR;
+                                        const isSelected = currentAccent === accent.id;
+                                        return (
+                                            <button
+                                                key={accent.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setFormData({ ...formData, accent_color: accent.id });
+                                                    updateAccentColor(accent.id);
+                                                }}
+                                                className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all duration-200 cursor-pointer text-center group ${
+                                                    isSelected
+                                                        ? 'bg-slate-100 dark:bg-white/10 border-slate-300 dark:border-white/20 shadow-sm'
+                                                        : 'border-slate-200/80 dark:border-white/5 hover:bg-slate-50 dark:hover:bg-white/5'
+                                                }`}
+                                            >
+                                                <div
+                                                    className="w-6 h-6 rounded-full flex items-center justify-center shadow-xs transition-transform group-hover:scale-110"
+                                                    style={{ backgroundColor: accent.hex }}
+                                                >
+                                                    {isSelected && <span className="w-2 h-2 rounded-full bg-slate-950" />}
+                                                </div>
+                                                <span className="text-[11px] font-bold text-slate-800 dark:text-white truncate max-w-full">
+                                                    {t(accent.nameKey)}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* 导航布局选择 */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('settings.general.navigation_layout', 'Navigation Layout Mode')}</label>
+                                <select
+                                    className="w-full px-4 py-4 border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 dark:text-base-content bg-gray-50 dark:bg-base-200"
+                                    value={formData.navigation_layout ?? (typeof window !== 'undefined' ? localStorage.getItem('antigravity_navigation_layout') : null) ?? 'sidebar'}
+                                    onChange={(e) => {
+                                        const layout = e.target.value as 'sidebar' | 'topbar';
+                                        setFormData({ ...formData, navigation_layout: layout });
+                                        updateNavigationLayout(layout);
+                                    }}
+                                >
+                                    <option value="sidebar">{t('settings.general.nav_sidebar', 'Apple macOS Glass Sidebar (Default)')}</option>
+                                    <option value="topbar">{t('settings.general.nav_topbar', 'Classic Top Navigation Bar')}</option>
+                                </select>
+                            </div>
+
                             {/* 开机自动启动 */}
                             <div>
                                 <div className="flex justify-between items-center mb-2">
                                     <label className="block text-sm font-medium text-gray-900 dark:text-base-content">{t('settings.general.auto_launch')}</label>
                                     {!isTauri() && (
                                         <span className="text-xs text-orange-500 dark:text-orange-400">
-                                            {t('settings.web_mode_limitation', '(Web 模式不支持)')}
+                                            {t('settings.web_mode_limitation', '(Not supported in Web mode)')}
                                         </span>
                                     )}
                                 </div>
@@ -734,7 +781,7 @@ function Settings() {
                                 <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">{t('settings.general.auto_launch_desc')}</p>
                             </div>
 
-                            {/* 自动检查更新 */}
+                            {/* 自动Check for updates */}
                             <>
                                 <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-base-200 rounded-lg border border-gray-100 dark:border-base-300">
                                     <div>
@@ -767,7 +814,7 @@ function Settings() {
                                     </label>
                                 </div>
 
-                                {/* 检查间隔 */}
+                                {/* check间隔 */}
                                 {formData.auto_check_update && (
                                     <div className="ml-4">
                                         <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('settings.general.update_check_interval')}</label>
@@ -797,7 +844,7 @@ function Settings() {
                                     </div>
                                 )}
 
-                                {/* 菜单显示设置 */}
+                                {/* 菜单显示set */}
                                 <div className="border-t border-gray-200 dark:border-base-200 pt-6 mt-6">
                                     <h3 className="font-medium text-gray-900 dark:text-base-content mb-3">{t('settings.menu.title')}</h3>
                                     <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
@@ -829,20 +876,20 @@ function Settings() {
                                                                 ? [...hiddenItems, item.path]
                                                                 : hiddenItems.filter(p => p !== item.path);
 
-                                                            // 乐观更新 UI
+                                                            // Optimistically update UI
                                                             const newConfig = {
                                                                 ...formData,
                                                                 hidden_menu_items: newHiddenItems
                                                             };
                                                             setFormData(newConfig);
 
-                                                            // 尝试保存
+                                                            // Attempt save
                                                             try {
                                                                 await saveConfig(newConfig);
                                                             } catch (error) {
-                                                                // 保存失败，回滚到原始快照
+                                                                // Save failed, roll back to original snapshot
                                                                 setFormData(originalConfig);
-                                                                showToast(`保存失败，已恢复设置: ${error}`, 'error');
+                                                                showToast(`${t('settings.save_failed_reverted', 'Failed to save, reverted settings')}: ${error}`, 'error');
                                                             }
                                                         }
                                                     }}
@@ -895,10 +942,10 @@ function Settings() {
                         </div>
                     )}
 
-                    {/* 账号设置 */}
+                    {/* accountset */}
                     {activeTab === 'account' && (
                         <div className="space-y-4 animate-in fade-in duration-500">
-                            {/* 自动刷新配额 */}
+                            {/* 自动Refresh quota */}
                             <div className="group bg-white dark:bg-base-100 rounded-xl p-5 border border-gray-100 dark:border-base-200 hover:border-blue-200 transition-all duration-300 shadow-sm">
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-4">
@@ -947,7 +994,7 @@ function Settings() {
                                 </div>
                             </div>
 
-                            {/* 自动获取当前账号 */}
+                            {/* 自动getcurrentaccount */}
                             <div className="group bg-white dark:bg-base-100 rounded-xl p-5 border border-gray-100 dark:border-base-200 hover:border-emerald-200 transition-all duration-300 shadow-sm">
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-4">
@@ -985,7 +1032,7 @@ function Settings() {
                                 )}
                             </div>
 
-                            {/* 配额耗尽时自动轮换 (Auto-Switch on Quota Depletion) */}
+                            {/* quota耗尽时自动轮换 (Auto-Switch on Quota Depletion) */}
                             <div className="group bg-white dark:bg-base-100 rounded-xl p-5 border border-gray-100 dark:border-base-200 hover:border-amber-200 transition-all duration-300 shadow-sm space-y-4">
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-4">
@@ -1155,7 +1202,7 @@ function Settings() {
                                             >
                                                 <option value="10">10s</option>
                                                 <option value="15">15s</option>
-                                                <option value="30">30s (Default)</option>
+                                                <option value="30">{t('settings.30s_default', "30s (Default)")}</option>
                                                 <option value="60">60s</option>
                                             </select>
                                         </div>
@@ -1194,7 +1241,7 @@ function Settings() {
                                 )}
                             </div>
 
-                            {/* 7天周配额智能预热 (Smart Warmup) */}
+                            {/* 7d周quota智能预热 (Smart Warmup) */}
                             <div className="group bg-white dark:bg-base-100 rounded-xl p-5 border border-gray-100 dark:border-base-200 hover:border-orange-200 transition-all duration-300 shadow-sm">
                                 <SmartWarmup
                                     config={formData.scheduled_warmup}
@@ -1214,7 +1261,7 @@ function Settings() {
                                 />
                             </div>
 
-                            {/* 配额保护 (Quota Protection) */}
+                            {/* quota保护 (Quota Protection) */}
                             <div className="group bg-white dark:bg-base-100 rounded-xl p-5 border border-gray-100 dark:border-base-200 hover:border-rose-200 transition-all duration-300 shadow-sm">
                                 <QuotaProtection
                                     config={formData.quota_protection}
@@ -1222,7 +1269,7 @@ function Settings() {
                                         const updates: any = {
                                             quota_protection: newConfig
                                         };
-                                        // 联动逻辑：开启配额保护时，强制开启后台自动刷新 (不仅仅是预热)
+                                        // Coordinated logic: when quota protection is enabled, enforce background auto-refresh
                                         if (newConfig.enabled) {
                                             updates.auto_refresh = true;
                                         }
@@ -1243,7 +1290,7 @@ function Settings() {
                                 />
                             </div>
 
-                            {/* 配额关注列表 (Pinned Quota Models) */}
+                            {/* quota关注列表 (Pinned Quota Models) */}
                             <div className="group bg-white dark:bg-base-100 rounded-xl p-5 border border-gray-100 dark:border-base-200 hover:border-indigo-200 transition-all duration-300 shadow-sm">
                                 <PinnedQuotaModels
                                     config={formData.pinned_quota_models}
@@ -1256,11 +1303,11 @@ function Settings() {
                         </div>
                     )}
 
-                    {/* 高级设置 */}
+                    {/* 高级set */}
                     {activeTab === 'advanced' && (
                         <>
                             <div className="space-y-4">
-                                {/* 默认导出路径 */}
+                                {/* default导出路径 */}
                                 <div>
                                     <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-1">{t('settings.advanced.export_path')}</label>
                                     <div className="flex gap-2">
@@ -1287,14 +1334,14 @@ function Settings() {
                                             </button>
                                         ) : (
                                             <span className="self-center text-xs text-gray-400 dark:text-gray-500 italic px-2">
-                                                {t('settings.web_mode_limitation', '(Web 模式不支持)')}
+                                                {t('settings.web_mode_limitation', '(Not supported in Web mode)')}
                                             </span>
                                         )}
                                     </div>
                                     <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">{t('settings.advanced.default_export_path_desc')}</p>
                                 </div>
 
-                                {/* 数据目录 */}
+                                {/* data目录 */}
                                 <div>
                                     <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-1">{t('settings.advanced.data_dir')}</label>
                                     <div className="flex gap-2">
@@ -1313,7 +1360,7 @@ function Settings() {
                                             </button>
                                         ) : (
                                             <span className="self-center text-xs text-gray-400 dark:text-gray-500 italic px-2">
-                                                {t('settings.web_mode_limitation', '(Web 模式不支持)')}
+                                                {t('settings.web_mode_limitation', '(Not supported in Web mode)')}
                                             </span>
                                         )}
                                     </div>
@@ -1356,7 +1403,7 @@ function Settings() {
                                             </button>
                                         ) : (
                                             <span className="self-center text-xs text-gray-400 dark:text-gray-500 italic px-2">
-                                                {t('settings.web_mode_limitation', '(Web 模式不支持)')}
+                                                {t('settings.web_mode_limitation', '(Not supported in Web mode)')}
                                             </span>
                                         )}
                                     </div>
@@ -1375,7 +1422,7 @@ function Settings() {
                                             type="text"
                                             className="flex-1 px-4 py-4 border border-gray-200 dark:border-base-300 rounded-lg bg-gray-50 dark:bg-base-200 text-gray-900 dark:text-base-content font-medium"
                                             value={formData.antigravity_cli_executable || ''}
-                                            placeholder={t('settings.advanced.antigravity_cli_path_placeholder', '未设置 (将使用自动探测)')}
+                                            placeholder={t('settings.advanced.antigravity_cli_path_placeholder', 'Not set (will use auto-detection)')}
                                             onChange={(e) => setFormData({ ...formData, antigravity_cli_executable: e.target.value })}
                                         />
                                         {formData.antigravity_cli_executable && (
@@ -1401,23 +1448,23 @@ function Settings() {
                                             </button>
                                         ) : (
                                             <span className="self-center text-xs text-gray-400 dark:text-gray-500 italic px-2">
-                                                {t('settings.web_mode_limitation', '(Web 模式不支持)')}
+                                                {t('settings.web_mode_limitation', '(Not supported in Web mode)')}
                                             </span>
                                         )}
                                     </div>
                                     <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">
-                                        {t('settings.advanced.antigravity_cli_path_desc', '设置您的命令行客户端 (agy) 的可执行文件路径，用于一键解除账号限制。')}
+                                        {t('settings.advanced.antigravity_cli_path_desc', 'Set CLI client (agy) executable path to unlock account restrictions.')}
                                     </p>
                                     
                                     {/* 新增：解密/修补准入限制一键修补按钮 */}
                                     <div className={`mt-3 flex items-center gap-4 p-3 rounded-lg border ${formData.antigravity_cli_executable ? 'bg-blue-50 dark:bg-blue-950/20 border-blue-100 dark:border-blue-900/30' : 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700'}`}>
                                         <div className="flex-1">
                                             <h4 className={`text-sm font-semibold ${formData.antigravity_cli_executable ? 'text-blue-900 dark:text-blue-200' : 'text-gray-500 dark:text-gray-400'}`}>
-                                                {t('settings.advanced.patch_eligibility_title', '账号准入限制解除')}
+                                                {t('settings.advanced.patch_eligibility_title', 'Unlock Account Eligibility Restrictions')}
                                             </h4>
                                             <p className={`text-xs mt-0.5 ${formData.antigravity_cli_executable ? 'text-blue-700 dark:text-blue-300/80' : 'text-gray-400 dark:text-gray-500'}`}>
-                                                {t('settings.advanced.patch_eligibility_desc', '新版 agy 二进制强制拦截未授权账号，此操作一键跳过本地准入拦截检查。')}
-                                                {!formData.antigravity_cli_executable && " (需先在上方设置或探测路径)"}
+                                                {t('settings.advanced.patch_eligibility_desc', 'Newer agy binaries block unauthorized accounts; this bypasses local admission checks.')}
+                                                {!formData.antigravity_cli_executable && ` (${t('settings.advanced.need_cli_path', 'Need to set or detect CLI path above first')})`}
                                             </p>
                                         </div>
                                         <button
@@ -1433,13 +1480,18 @@ function Settings() {
                                                 }
                                             }}
                                         >
-                                            {t('settings.advanced.patch_btn', '一键解除')}
+                                            {t('settings.advanced.patch_btn', 'One-Click Unlock')}
                                         </button>
                                     </div>
 
                                     {/* ماژول پیشرفته راست‌چین و فونت بومی وزیرمتن برای Antigravity 2.0 و IDE */}
                                     <div className="mt-4">
                                         <AntigravityRtlCard compact={false} />
+                                    </div>
+
+                                    {/* پچ هسته و دور زدن لایسنس ۳۵۰۱ و تحریم‌های منطقه‌ای */}
+                                    <div className="mt-4">
+                                        <AntigravityCorePatcherCard compact={false} />
                                     </div>
                                 </div>
 
@@ -1473,7 +1525,7 @@ function Settings() {
                                             </button>
                                         ) : (
                                             <span className="self-center text-xs text-gray-400 dark:text-gray-500 italic px-2">
-                                                {t('settings.web_mode_limitation', '(Web 模式不支持)')}
+                                                {t('settings.web_mode_limitation', '(Not supported in Web mode)')}
                                             </span>
                                         )}
                                     </div>
@@ -1636,7 +1688,7 @@ function Settings() {
                     )}
 
 
-                    {/* 调试设置 */}
+                    {/* 调试set */}
                     {activeTab === 'debug' && (
                         <div className="space-y-4 animate-in fade-in duration-500">
                             {/* 标题和开关 */}
@@ -1663,7 +1715,7 @@ function Settings() {
                                 </label>
                             </div>
 
-                            {/* 控制台或提示 */}
+                            {/* 控制台或hint */}
                             {isEnabled ? (
                                 <div className="h-[calc(100vh-320px)] min-h-[400px]">
                                     <DebugConsole embedded />
@@ -1683,7 +1735,7 @@ function Settings() {
                         </div>
                     )}
 
-                    {/* 代理设置 */}
+                    {/* 代理set */}
                     {activeTab === 'proxy' && (
                         <div className="space-y-4 animate-in fade-in duration-300">
                             {/* [NEW] No-TUN Antigravity Proxy Router & Auto-Discovery */}
@@ -1736,7 +1788,7 @@ function Settings() {
                                 }}
                             />
 
-                            {/* [FIX #1701] 恢复全局上游代理设置 */}
+                            {/* [FIX #1701] 恢复全局上游代理set */}
                             <div className="group bg-white dark:bg-base-100 rounded-xl p-5 border border-gray-100 dark:border-base-200 hover:border-blue-200 transition-all duration-300 shadow-sm relative overflow-hidden">
                                 <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 -mr-12 -mt-12 rounded-full blur-2xl group-hover:bg-blue-500/10 transition-colors"></div>
                                 <div className="flex items-center justify-between mb-5 relative z-10">
@@ -1800,7 +1852,7 @@ function Settings() {
                                                     <Network size={12} className="text-amber-600 dark:text-amber-400" />
                                                 </div>
                                                 <div className="leading-relaxed">
-                                                    <span className="font-bold mr-1.5 opacity-80 uppercase tracking-tighter">Tip:</span>
+                                                    <span className="font-bold mr-1.5 opacity-80 uppercase tracking-tighter">{t('settings.tip', "Tip:")}</span>
                                                     {t('proxy.config.upstream_proxy.socks5h_hint')}
                                                 </div>
                                             </div>
@@ -1820,7 +1872,7 @@ function Settings() {
                                         <div className="absolute inset-0 bg-blue-500/20 rounded-3xl blur-xl group-hover:blur-2xl transition-all duration-500"></div>
                                         <img
                                             src="/icon.png"
-                                            alt="Antigravity Logo"
+                                            alt={t('settings.antigravity_logo', "Antigravity Logo")}
                                             className="relative w-24 h-24 drop-shadow-2xl transform group-hover:scale-105 transition-all duration-500 rotate-3 group-hover:rotate-6 object-contain bg-transparent"
                                         />
                                     </div>
@@ -1844,7 +1896,7 @@ function Settings() {
                                         </div>
                                         <div>
                                             <div className="text-xs text-gray-400 uppercase tracking-wider font-semibold mb-1">{t('settings.about.author')}</div>
-                                            <div className="font-bold text-gray-900 dark:text-base-content">DoctorGuidance</div>
+                                            <div className="font-bold text-gray-900 dark:text-base-content">{t('settings.doctorguidance', "DoctorGuidance")}</div>
                                         </div>
                                     </div>
 
@@ -1885,10 +1937,10 @@ function Settings() {
                                 {/* Tech Stack Badges */}
                                 <div className="flex gap-2 justify-center">
                                     <div className="px-3 py-1 bg-gray-50 dark:bg-base-200 rounded-lg text-xs font-medium text-gray-500 dark:text-gray-400 border border-gray-100 dark:border-base-300">
-                                        Tauri v2
+                                        {t('settings.tauri_v2', "Tauri v2")}
                                     </div>
                                     <div className="px-3 py-1 bg-gray-50 dark:bg-base-200 rounded-lg text-xs font-medium text-gray-500 dark:text-gray-400 border border-gray-100 dark:border-base-300">
-                                        React 19
+                                        {t('settings.react_19', "React 19")}
                                     </div>
                                     <div className="px-3 py-1 bg-gray-50 dark:bg-base-200 rounded-lg text-xs font-medium text-gray-500 dark:text-gray-400 border border-gray-100 dark:border-base-300">
                                         TypeScript
@@ -2010,8 +2062,9 @@ function Settings() {
                                 {t('settings.about.copyright')}
                             </div>
                         </div>
-                    )
-                    }
+                    )}
+                        </motion.div>
+                    </AnimatePresence>
                 </div >
 
                 <ModalDialog
@@ -2080,7 +2133,7 @@ function Settings() {
                         </p>
                         <div className="bg-gray-50 dark:bg-base-200 rounded-lg p-3">
                             <div className="flex items-center justify-between gap-2">
-                                <code className="text-xs text-gray-700 dark:text-gray-300 break-all">brew upgrade --cask antigravity-shield</code>
+                                <code className="text-xs text-gray-700 dark:text-gray-300 break-all">{t('settings.brew_upgrade_cask_antigravity_', "brew upgrade --cask antigravity-shield")}</code>
                                 <button
                                     className="shrink-0 px-2 py-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 border border-gray-200 dark:border-base-300 rounded hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                                     onClick={() => {
@@ -2095,7 +2148,7 @@ function Settings() {
                         <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700/30 rounded-lg p-3">
                             <p className="text-xs text-amber-700 dark:text-amber-400 mb-2">{t('settings.about.brew_quarantine_hint')}</p>
                             <div className="flex items-center justify-between gap-2">
-                                <code className="text-xs text-amber-800 dark:text-amber-300 break-all">sudo xattr -rd com.apple.quarantine "/Applications/Antigravity Shield.app"</code>
+                                <code className="text-xs text-amber-800 dark:text-amber-300 break-all">{t('settings.sudo_xattr_rd_com_apple_quaran', "sudo xattr -rd com.apple.quarantine \"/Applications/Antigravity Shield.app\"")}</code>
                                 <button
                                     className="shrink-0 px-2 py-1 text-xs text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-200 border border-amber-200 dark:border-amber-700 rounded hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors"
                                     onClick={() => {

@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use crate::models::Account;
 use crate::modules::{account, config, logger, quota};
 use chrono::{DateTime, Utc};
@@ -210,11 +213,39 @@ pub fn start_scheduler(
             // Rapid polling (35-45s) is strictly reserved for when runway drops below ~5 minutes.
             if cfg.auto_refresh {
                 let mut active_target_account_id = None;
-                if let Ok(targets) = crate::modules::account::get_active_target_accounts() {
-                    active_target_account_id = targets.ide.or(targets.agy);
+                let mut monitored_target = None;
+                // 1. Prioritize live heartbeat from connected IDE
+                if let Some(live_email) = crate::modules::ide_scanner::get_active_ide_email() {
+                    if let Ok(Some(live_acc)) = crate::modules::account::find_account_by_email(&live_email) {
+                        active_target_account_id = Some(live_acc.id);
+                        monitored_target = Some("ide");
+                    }
                 }
+                // 2. Fall back to active target accounts (prioritize IDE over Platform)
+                if active_target_account_id.is_none() {
+                    if let Ok(targets) = crate::modules::account::get_active_target_accounts() {
+                        if let Some(id) = targets.ide {
+                            active_target_account_id = Some(id);
+                            monitored_target = Some("ide");
+                        } else if let Some(id) = targets.platform {
+                            active_target_account_id = Some(id);
+                            monitored_target = Some("platform");
+                        } else if let Some(id) = targets.agy {
+                            active_target_account_id = Some(id);
+                            monitored_target = Some("agy");
+                        }
+                    }
+                }
+                // 3. Fall back to current account (default safely to active IDE or ide)
                 if active_target_account_id.is_none() {
                     active_target_account_id = crate::modules::account::get_current_account_id().ok().flatten();
+                    monitored_target = if crate::modules::process::is_antigravity_running(Some("ide")) {
+                        Some("ide")
+                    } else if crate::modules::process::is_antigravity_running(Some("platform")) {
+                        Some("platform")
+                    } else {
+                        Some("ide")
+                    };
                 }
 
                 if let Some(ref acc_id) = active_target_account_id {
@@ -245,7 +276,8 @@ pub fn start_scheduler(
 
                                     // Calculate target interval based on Estimated Runway & Live Concurrency Telemetry
                                     let base_interval = if min_pct <= 0 {
-                                        0 // Already depleted, let rotation handler manage it
+                                        // Depleted account: fast poll (15-20s) to maintain rotation pressure until switched
+                                        15 + (now % 6)
                                     } else if min_pct <= 5 {
                                         // Critical Danger Zone: Sub-5% remaining
                                         if is_heavy_burst {
@@ -263,7 +295,7 @@ pub fn start_scheduler(
                                             40 + (now % 10) // ~40-49s check
                                         } else {
                                             // No tokens detected in last 90s, check comfortably but safely
-                                            55 + (now % 15) // ~55-69s check (No more 120s+ delay!)
+                                            55 + (now % 15) // ~55-69s check
                                         }
                                     } else if let Some(runway) = estimated_runway_mins {
                                         // Scale runway with active chat concurrency multiplier
@@ -271,20 +303,23 @@ pub fn start_scheduler(
                                         let effective_runway = runway / concurrency_factor;
 
                                         if effective_runway < 8.0 || is_heavy_burst {
-                                            30 + (now % 8) // High burn
+                                            120 + (now % 30) // High burn: safe 2-2.5m window
                                         } else if effective_runway < 18.0 {
-                                            60 + (now % 15) // Moderate burn
+                                            180 + (now % 40) // Moderate burn: safe 3-3.5m window
                                         } else if effective_runway > 30.0 && !has_live_tokens {
-                                            0 // Safe fleet cycle
+                                            300 + (now % 60) // Safe fleet cycle (~5-6m)
                                         } else {
-                                            120 + (now % 20)
+                                            210 + (now % 45) // Active steady burn (~3.5-4m)
                                         }
                                     } else {
-                                        // Quota > 25% without established velocity
+                                        // Quota > 25% without established velocity:
+                                        // NEVER poll excessively! Human-paced intervals prevent automated abuse flags.
                                         if is_heavy_burst {
-                                            60 + (now % 15)
+                                            150 + (now % 30) // Burst active (~2.5-3m)
+                                        } else if has_live_tokens {
+                                            240 + (now % 45) // Active IDE coding session (~4-5m)
                                         } else {
-                                            0
+                                            360 + (now % 60) // Idle baseline heartbeat (~6-7m)
                                         }
                                     };
 
@@ -296,8 +331,8 @@ pub fn start_scheduler(
                                             match stagnant_checks {
                                                 0 => base_interval,
                                                 1 => base_interval.max(90) + (now % 15),
-                                                2 => base_interval.max(180) + (now % 25),
-                                                _ => 0, // Inactive / Idle
+                                                2 => base_interval.max(150) + (now % 20),
+                                                _ => base_interval.max(210) + (now % 30), // Max ~4m idle floor, NEVER 0!
                                             }
                                         };
 
@@ -363,16 +398,24 @@ pub fn start_scheduler(
                                                     }
                                                     last_observed_pct = Some(new_min);
 
-                                                    // [PREEMPTIVE AUTO-SWITCH] Graceful handover based on Runway (Time-To-Depletion) & Safety Floor
+                                                    // [PREEMPTIVE AUTO-SWITCH] Graceful handover based on Runway (Time-To-Depletion), Weekly Exhaustion & Safety Floor
                                                     if cfg.auto_switch_on_quota {
                                                         let switch_threshold = cfg.auto_switch_threshold_percentage.max(5) as i32;
                                                         let is_critical_runway = estimated_runway_mins.map_or(false, |r| r <= 2.5 && r > 0.0);
-                                                        let is_hard_floor = new_min <= 5;
+                                                        let is_weekly_exhausted = refreshed_acc.quota.as_ref().map_or(false, |q| q.has_weekly_limit_hit() || q.is_gemini_exhausted());
+                                                        let is_hard_floor = new_min <= 5 || is_weekly_exhausted;
                                                         let is_burst_danger = new_min <= 10 && is_heavy_burst;
 
-                                                        if new_min <= switch_threshold && (is_critical_runway || is_hard_floor || is_burst_danger) {
+                                                        if (new_min <= switch_threshold || is_weekly_exhausted) && (is_critical_runway || is_hard_floor || is_burst_danger) {
                                                             if now - last_auto_switch_time >= 60 {
                                                                 if let Ok(all_accs) = crate::modules::account::list_accounts() {
+                                                                    let active_targets = crate::modules::account::get_active_target_accounts().ok();
+                                                                    let other_active_id = match monitored_target {
+                                                                        Some("ide") => active_targets.as_ref().and_then(|t| t.platform.clone()),
+                                                                        Some("platform") => active_targets.as_ref().and_then(|t| t.ide.clone()),
+                                                                        _ => None,
+                                                                    };
+
                                                                     let mut candidates: Vec<_> = all_accs
                                                                         .into_iter()
                                                                         .filter(|a| {
@@ -380,33 +423,62 @@ pub fn start_scheduler(
                                                                                 && !a.disabled
                                                                                 && !a.proxy_disabled
                                                                                 && !a.validation_blocked
-                                                                                && a.quota.as_ref().map_or(false, |q| !q.is_forbidden)
+                                                                                && a.quota.as_ref().map_or(false, |q| {
+                                                                                    !q.is_forbidden && !q.has_weekly_limit_hit() && !q.is_gemini_exhausted()
+                                                                                })
                                                                         })
                                                                         .collect();
 
+                                                                    // Prioritize candidates that are NOT currently active on the other environment!
+                                                                    // This prevents IDE and Platform from collapsing onto the same account.
+                                                                    if let Some(ref other_id) = other_active_id {
+                                                                        let unshared: Vec<_> = candidates.iter().filter(|c| &c.id != other_id).cloned().collect();
+                                                                        if !unshared.is_empty() {
+                                                                            candidates = unshared;
+                                                                        }
+                                                                    }
+
                                                                     candidates.sort_by(|a, b| {
-                                                                        let pct_b = b.quota.as_ref().map_or(0, |q| q.get_min_remaining_percentage());
-                                                                        let pct_a = a.quota.as_ref().map_or(0, |q| q.get_min_remaining_percentage());
+                                                                        let a_is_other = other_active_id.as_deref() == Some(&a.id);
+                                                                        let b_is_other = other_active_id.as_deref() == Some(&b.id);
+                                                                        if a_is_other != b_is_other {
+                                                                            return a_is_other.cmp(&b_is_other);
+                                                                        }
+                                                                        let pct_b = b.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
+                                                                        let pct_a = a.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
                                                                         pct_b.cmp(&pct_a)
                                                                     });
 
                                                                     if let Some(best_cand) = candidates.first() {
-                                                                        let cand_pct = best_cand.quota.as_ref().map_or(0, |q| q.get_min_remaining_percentage());
+                                                                        let cand_pct = best_cand.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
                                                                         if cand_pct > new_min && cand_pct > 15 {
                                                                             logger::log_info(&format!(
-                                                                                "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED: {} at {}% (runway: {:.1}m, heavy_burst: {}). Handing over to standby: {} at {}%.",
-                                                                                refreshed_acc.email, new_min, estimated_runway_mins.unwrap_or(0.0), is_heavy_burst, best_cand.email, cand_pct
+                                                                                "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED: {} at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
+                                                                                refreshed_acc.email, new_min, estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
                                                                             ));
                                                                             last_auto_switch_time = now;
 
-                                                                            let service = crate::modules::account_service::AccountService::new(
-                                                                                crate::modules::integration::SystemManager::Desktop(app_handle_for_daemon.as_ref().clone()),
-                                                                            );
+                                                                            let sys_manager = match app_handle_for_daemon.as_ref() {
+                                                                                Some(app) => crate::modules::integration::SystemManager::Desktop(app.clone()),
+                                                                                None => crate::modules::integration::SystemManager::Headless,
+                                                                            };
+                                                                            let service = crate::modules::account_service::AccountService::new(sys_manager);
 
-                                                                            if let Err(e) = service.switch_account(&best_cand.id, None).await {
+                                                                            let target_env = monitored_target.or_else(|| {
+                                                                                if refreshed_acc.active_targets.contains(&"ide".to_string()) {
+                                                                                    Some("ide")
+                                                                                } else if refreshed_acc.active_targets.contains(&"platform".to_string()) {
+                                                                                    Some("platform")
+                                                                                } else {
+                                                                                    Some("ide")
+                                                                                }
+                                                                            });
+                                                                            if let Err(e) = service.switch_account(&best_cand.id, target_env).await {
                                                                                 logger::log_error(&format!("[Scheduler] Preemptive auto-switch execution failed: {}", e));
                                                                             } else {
-                                                                                let _ = crate::modules::tray::update_tray_menus(app_handle_for_daemon.as_ref());
+                                                                                if let Some(ref app) = app_handle_for_daemon {
+                                                                                    crate::modules::tray::update_tray_menus(app);
+                                                                                }
 
                                                                                 let inst_lock = proxy_state_for_daemon.instance.read().await;
                                                                                 if let Some(instance) = inst_lock.as_ref() {
@@ -414,23 +486,27 @@ pub fn start_scheduler(
                                                                                 }
                                                                                 drop(inst_lock);
 
-                                                                                use tauri::Emitter;
-                                                                                let _ = app_handle_for_daemon.emit("auto-switch-executed", serde_json::json!({
-                                                                                    "from_id": refreshed_acc.id,
-                                                                                    "from_email": refreshed_acc.email,
-                                                                                    "from_pct": new_min,
-                                                                                    "to_id": best_cand.id,
-                                                                                    "to_email": best_cand.email,
-                                                                                    "to_pct": cand_pct,
-                                                                                    "runway_mins": estimated_runway_mins.unwrap_or(0.0),
-                                                                                    "reason": if is_critical_runway {
-                                                                                        format!("Estimated runway exhausted ({:.1} min remaining)", estimated_runway_mins.unwrap_or(0.0))
-                                                                                    } else if is_burst_danger {
-                                                                                        "High-concurrency token burst nearing exhaustion (<10%)".to_string()
-                                                                                    } else {
-                                                                                        format!("Quota reached critical safety floor ({}%)", new_min)
-                                                                                    }
-                                                                                }));
+                                                                                if let Some(ref app) = app_handle_for_daemon {
+                                                                                    use tauri::Emitter;
+                                                                                    let _ = app.emit("auto-switch-executed", serde_json::json!({
+                                                                                        "from_id": refreshed_acc.id,
+                                                                                        "from_email": refreshed_acc.email,
+                                                                                        "from_pct": new_min,
+                                                                                        "to_id": best_cand.id,
+                                                                                        "to_email": best_cand.email,
+                                                                                        "to_pct": cand_pct,
+                                                                                        "runway_mins": estimated_runway_mins.unwrap_or(0.0),
+                                                                                        "reason": if is_weekly_exhausted {
+                                                                                            "Google Gemini weekly limit reached (0% remaining)".to_string()
+                                                                                        } else if is_critical_runway {
+                                                                                            format!("Estimated runway exhausted ({:.1} min remaining)", estimated_runway_mins.unwrap_or(0.0))
+                                                                                        } else if is_burst_danger {
+                                                                                            "High-concurrency token burst nearing exhaustion (<10%)".to_string()
+                                                                                        } else {
+                                                                                            format!("Quota reached critical safety floor ({}%)", new_min)
+                                                                                        }
+                                                                                    }));
+                                                                                }
                                                                             }
                                                                         } else {
                                                                             logger::log_warn(&format!(
@@ -572,6 +648,7 @@ pub async fn maintain_active_cli_session() {
                     }
 
                     let _ = crate::modules::integration::write_to_file_credentials(&account);
+                    crate::modules::integration::refresh_ide_daemons();
 
                     logger::log_info(&format!(
                         "[Scheduler] Proactive CLI token refresh succeeded for {}. Keyring and credentials updated.",
@@ -616,7 +693,10 @@ async fn run_warmup_cycle(
     let mut tasks_to_run = Vec::new();
 
     for acc in &accounts {
-        if acc.disabled || acc.proxy_disabled {
+        if acc.disabled || acc.proxy_disabled || acc.validation_blocked {
+            continue;
+        }
+        if acc.quota.as_ref().map_or(false, |q| q.is_forbidden) {
             continue;
         }
 
@@ -642,6 +722,19 @@ async fn run_warmup_cycle(
         // Check quota_groups for WEEKLY and 5H buckets
         if let Some(groups) = &fresh_quota.quota_groups {
             for group in groups {
+                let g_name = group.display_name.to_lowercase();
+                let is_claude = g_name.contains("claude") || g_name.contains("gpt");
+
+                // Check if weekly quota for this group is exhausted (avoids HTTP 429 INSUFFICIENT_G1_CREDITS_BALANCE)
+                let weekly_exhausted = group.buckets.iter().any(|b| {
+                    let w = b.window.to_lowercase();
+                    let id = b.bucket_id.to_lowercase();
+                    let desc = b.description.as_deref().unwrap_or("").to_lowercase();
+                    ((w.contains("week") || id.contains("week")) && b.remaining_fraction <= 0.001)
+                        || desc.contains("hit your weekly limit")
+                        || desc.contains("weekly limit does not currently apply")
+                });
+
                 for bucket in &group.buckets {
                     let is_weekly = bucket.window.to_lowercase().contains("week")
                         || bucket.bucket_id.to_lowercase().contains("week");
@@ -650,6 +743,11 @@ async fn run_warmup_cycle(
                         || bucket.window.to_lowercase().contains("rolling");
 
                     if !is_weekly && !is_5h {
+                        continue;
+                    }
+
+                    // Guard: Never attempt 5h warmup if weekly quota is depleted (causes HTTP 429)
+                    if is_5h && weekly_exhausted {
                         continue;
                     }
 
@@ -671,21 +769,21 @@ async fn run_warmup_cycle(
                                 (false, String::new())
                             }
                         } else {
-                            // 5-hour rolling: recovered to 100%, trigger warm if 4.5h cooldown passed
+                            // 5-hour rolling:
+                            // Check if rolling countdown is already active
+                            let desc = bucket.description.as_deref().unwrap_or("").to_lowercase();
+                            let is_actively_rolling = desc.contains("you have used some of your 5-hour limit")
+                                || desc.contains("will fully refresh in");
+
+                            // If account is cold/unconsumed, use 600s (10m) retry backoff instead of locking out for 4.5h.
+                            // If actively rolling, enforce 4.5h (16200s) cooldown.
+                            let cooldown_duration = if is_actively_rolling { 16200 } else { 600 };
                             let key = format!("{}:{}:5h", acc.email, bucket.bucket_id);
-                            (!check_cooldown(&key, 16200), key)
+                            (!check_cooldown(&key, cooldown_duration), key)
                         };
 
                         if should_warm && !history_key.is_empty() {
-                            let model_to_ping = if bucket
-                                .bucket_id
-                                .contains("3p")
-                                || group.display_name.contains("Claude")
-                            {
-                                "claude-sonnet-4-6".to_string()
-                            } else {
-                                "gemini-3-flash".to_string()
-                            };
+                            let model_to_ping = quota::resolve_warmup_model(&fresh_quota, is_claude);
 
                             tasks_to_run.push((
                                 acc.id.clone(),
@@ -762,11 +860,18 @@ async fn run_warmup_cycle(
                 .await;
 
                 let now = Utc::now().timestamp();
+                // Mandatory cooldown: Enforce cooldown on BOTH success and failure to eliminate runaway error loops
+                record_warmup_history(&history_key, now);
+
                 if success {
                     any_success = true;
-                    record_warmup_history(&history_key, now);
                     logger::log_info(&format!(
                         "[WeeklyWarmup] ✅ Successfully warmed {} @ {}",
+                        model, email
+                    ));
+                } else {
+                    logger::log_warn(&format!(
+                        "[WeeklyWarmup] ⚠️ Warmup failed for {} @ {}. Cooldown enforced to protect account from automated abuse flags.",
                         model, email
                     ));
                 }
@@ -800,6 +905,10 @@ async fn run_warmup_cycle(
 
 /// Trigger immediate smart warmup check for a single account (e.g. on manual trigger / recovered event / after login)
 pub async fn trigger_warmup_for_account(account: &Account) {
+    if account.disabled || account.proxy_disabled || account.validation_blocked {
+        return;
+    }
+
     let Ok((token, pid)) = quota::get_valid_token_for_warmup(account).await else {
         return;
     };
@@ -827,6 +936,19 @@ pub async fn trigger_warmup_for_account(account: &Account) {
 
     if let Some(groups) = &fresh_quota.quota_groups {
         for group in groups {
+            let g_name = group.display_name.to_lowercase();
+            let is_claude = g_name.contains("claude") || g_name.contains("gpt");
+
+            // Check if weekly quota for this group is exhausted (avoids HTTP 429 INSUFFICIENT_G1_CREDITS_BALANCE)
+            let weekly_exhausted = group.buckets.iter().any(|b| {
+                let w = b.window.to_lowercase();
+                let id = b.bucket_id.to_lowercase();
+                let desc = b.description.as_deref().unwrap_or("").to_lowercase();
+                ((w.contains("week") || id.contains("week")) && b.remaining_fraction <= 0.001)
+                    || desc.contains("hit your weekly limit")
+                    || desc.contains("weekly limit does not currently apply")
+            });
+
             for bucket in &group.buckets {
                 let is_weekly = bucket.window.to_lowercase().contains("week")
                     || bucket.bucket_id.to_lowercase().contains("week");
@@ -835,6 +957,11 @@ pub async fn trigger_warmup_for_account(account: &Account) {
                     || bucket.window.to_lowercase().contains("rolling");
 
                 if !is_weekly && !is_5h {
+                    continue;
+                }
+
+                // Guard: Never attempt 5h warmup if weekly quota is depleted (causes HTTP 429)
+                if is_5h && weekly_exhausted {
                     continue;
                 }
 
@@ -855,19 +982,17 @@ pub async fn trigger_warmup_for_account(account: &Account) {
                             (false, String::new(), "weekly")
                         }
                     } else {
-                        // 5-hour rolling bucket: recovered to 100%, trigger warm if 4.5h cooldown passed
+                        // 5-hour rolling bucket:
+                        let desc = bucket.description.as_deref().unwrap_or("").to_lowercase();
+                        let is_actively_rolling = desc.contains("you have used some of your 5-hour limit")
+                            || desc.contains("will fully refresh in");
+                        let cooldown_duration = if is_actively_rolling { 16200 } else { 600 };
                         let key = format!("{}:{}:5h", account.email, bucket.bucket_id);
-                        (!check_cooldown(&key, 16200), key, "5h")
+                        (!check_cooldown(&key, cooldown_duration), key, "5h")
                     };
 
                     if should_warm && !history_key.is_empty() {
-                        let model_to_ping = if bucket.bucket_id.contains("3p")
-                            || group.display_name.contains("Claude")
-                        {
-                            "claude-sonnet-4-6".to_string()
-                        } else {
-                            "gemini-3-flash".to_string()
-                        };
+                        let model_to_ping = quota::resolve_warmup_model(&fresh_quota, is_claude);
 
                         let success = quota::warmup_model_directly(
                             &token,
@@ -879,12 +1004,19 @@ pub async fn trigger_warmup_for_account(account: &Account) {
                         )
                         .await;
 
+                        // Mandatory cooldown regardless of success/failure
+                        record_warmup_history(&history_key, now_ts);
+
                         if success {
                             any_warmed = true;
-                            record_warmup_history(&history_key, now_ts);
                             logger::log_info(&format!(
                                 "[AutoWarmup] ✅ Successfully auto-warmed {} ({} cycle) for {}",
                                 model_to_ping, cycle_type, account.email
+                            ));
+                        } else {
+                            logger::log_warn(&format!(
+                                "[AutoWarmup] ⚠️ AutoWarmup failed for {} @ {}. Cooldown enforced.",
+                                model_to_ping, account.email
                             ));
                         }
                     }
@@ -906,9 +1038,12 @@ pub async fn trigger_warmup_for_account(account: &Account) {
                     Some(&account.id),
                 )
                 .await;
+
+                // Mandatory cooldown regardless of outcome
+                record_warmup_history(&history_key, now_ts);
+
                 if success {
                     any_warmed = true;
-                    record_warmup_history(&history_key, now_ts);
                     logger::log_info(&format!(
                         "[AutoWarmup] ✅ Successfully auto-warmed {} for {}",
                         m.name, account.email

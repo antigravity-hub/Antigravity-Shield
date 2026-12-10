@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 // OpenAI 流式转换
 use bytes::{Bytes, BytesMut};
 use chrono::Utc;
@@ -8,7 +11,7 @@ use std::pin::Pin;
 use tracing::debug;
 use uuid::Uuid;
 
-/// 保存 thoughtSignature 到会话缓存
+/// Save:  thoughtSignature 到会话缓存
 pub fn store_thought_signature(sig: &str, session_id: &str, message_count: usize) {
     if sig.is_empty() {
         return;
@@ -125,6 +128,7 @@ where
         let mut emitted_tool_calls = std::collections::HashSet::new();
         let mut final_usage: Option<super::models::OpenAIUsage> = None;
         let mut error_occurred = false;
+        let mut saw_finish_reason = false;
         let mut tool_call_index = 0;
 
         let mut heartbeat_interval = tokio::time::interval(std::time::Duration::from_secs(15));
@@ -151,7 +155,7 @@ where
                                             }
 
                                             if let Some(candidates) = actual_data.get("candidates").and_then(|c| c.as_array()) {
-                                                // [DEBUG] 打印原始 candidate 以排查空回复问题
+                                                // [DEBUG] 打印原始 candidate 以排查empty回复问题
                                                 if candidates.len() > 0 {
                                                      tracing::debug!("[Stream-Debug] Raw Candidate: {:?}", candidates[0]);
                                                 }
@@ -314,8 +318,8 @@ where
                                                         _ => f,
                                                     });
 
-                                                    // [FIX #1575] 如果发射了工具调用，强制设置为 tool_calls
-                                                    // 解决 Gemini 返回 STOP 但有工具调用时，OpenAI 客户端认为对话已结束的问题
+                                                    // [FIX #1575] 如果发射了工具调用，强制set为 tool_calls
+                                                    // 解决 Gemini return STOP 但有工具调用时，OpenAI 客户端认为对话已结束的问题
                                                     let finish_reason = if !emitted_tool_calls.is_empty() && gemini_finish_reason.is_some() {
                                                         Some("tool_calls")
                                                     } else {
@@ -387,6 +391,7 @@ where
                                                             }]
                                                         });
                                                         if finish_reason.is_some() {
+                                                            saw_finish_reason = true;
                                                             if let Some(ref usage) = final_usage {
                                                                 openai_chunk["usage"] = serde_json::to_value(usage).unwrap();
                                                             }
@@ -440,6 +445,31 @@ where
         }
 
         if !error_occurred {
+            // [Terminal finish_reason Completion Guard for Cline / OpenCode]
+            // If the upstream stream completed without emitting an explicit finish_reason
+            // (e.g. abrupt stream close or only usage metadata frame), synthesize a valid terminal chunk
+            // so client state machines do not fail with 'finish=unknown'.
+            if !saw_finish_reason {
+                let terminal_reason = if !emitted_tool_calls.is_empty() {
+                    "tool_calls"
+                } else {
+                    "stop"
+                };
+                let terminal_chunk = json!({
+                    "id": &stream_id,
+                    "object": "chat.completion.chunk",
+                    "created": created_ts,
+                    "model": &model,
+                    "choices": [{
+                        "index": 0,
+                        "delta": {},
+                        "finish_reason": terminal_reason
+                    }]
+                });
+                let sse_out = format!("data: {}\n\n", serde_json::to_string(&terminal_chunk).unwrap_or_default());
+                yield Ok::<Bytes, String>(Bytes::from(sse_out));
+            }
+
             if let Some(ref usage) = final_usage {
                 let usage_chunk = json!({
                     "id": &stream_id,
@@ -897,26 +927,9 @@ where
                                                                 let is_custom_tool = actual_name == "apply_patch" || actual_name == "apply_patch_v2" || actual_name == "shell";
 
                                                                 let mut final_args_str = args_str.clone();
-                                                                let mut apply_patch_repairs_value: Option<Value> = None;
-                                                                let mut apply_patch_validation: Option<(usize, String)> = None;
                                                                 if is_custom_tool && (actual_name == "apply_patch" || actual_name == "apply_patch_v2") {
                                                                     let extracted_patch = extract_apply_patch_input(&args);
-                                                                    let (optimized_patch, repairs) =
-                                                                        crate::proxy::adapters::apply_patch_preflight::optimize_patch(
-                                                                            &extracted_patch,
-                                                                            None,
-                                                                            true,
-                                                                        );
-                                                                    if !repairs.is_empty() {
-                                                                        apply_patch_repairs_value = Some(
-                                                                            crate::proxy::adapters::apply_patch_preflight::repairs_to_value(&repairs),
-                                                                        );
-                                                                    }
-                                                                    final_args_str = optimized_patch;
-                                                                    apply_patch_validation =
-                                                                        crate::proxy::adapters::apply_patch_preflight::validate_v4a_for_codex(
-                                                                            &final_args_str,
-                                                                        );
+                                                                    final_args_str = extracted_patch;
                                                                 }
 
                                                                 let mut item_obj = json!({
@@ -937,31 +950,6 @@ where
 
                                                                 let tool_output_index = next_output_index;
                                                                 next_output_index += 1;
-
-                                                                if let Some((line, message)) = apply_patch_validation.as_ref() {
-                                                                    crate::proxy::adapters::apply_patch_trace::emit(
-                                                                        &crate::proxy::adapters::apply_patch_trace::ApplyPatchTrace {
-                                                                            source: "gemini_native",
-                                                                            model: &model,
-                                                                            call_id: &call_id,
-                                                                            fc_id: &tool_item_id,
-                                                                            args_raw: &args_str,
-                                                                            input: &final_args_str,
-                                                                            interrupted: false,
-                                                                            json_truncation: None,
-                                                                            v4a_truncation: None,
-                                                                            v4a_validation: Some((*line, message.as_str())),
-                                                                            decision: "incomplete",
-                                                                            repairs: apply_patch_repairs_value.as_ref(),
-                                                                        },
-                                                                    );
-                                                                    if accumulated_text.is_empty() {
-                                                                        accumulated_text = format!(
-                                                                            "apply_patch 格式非法，已停止执行以避免重复失败。第 {line} 行：{message}"
-                                                                        );
-                                                                    }
-                                                                    continue;
-                                                                }
 
                                                                 has_seen_tool_calls = true;
 
@@ -1016,31 +1004,13 @@ where
 
                                                                 let tc_val = item_obj.clone();
                                                                 crate::proxy::handlers::openai::insert_cached_tool_call(call_id.clone(), tc_val.clone());
-                                                                if is_custom_tool && (actual_name == "apply_patch" || actual_name == "apply_patch_v2") {
-                                                                    crate::proxy::adapters::apply_patch_trace::emit(
-                                                                        &crate::proxy::adapters::apply_patch_trace::ApplyPatchTrace {
-                                                                            source: "gemini_native",
-                                                                            model: &model,
-                                                                            call_id: &call_id,
-                                                                            fc_id: &tool_item_id,
-                                                                            args_raw: &args_str,
-                                                                            input: &final_args_str,
-                                                                            interrupted: false,
-                                                                            json_truncation: None,
-                                                                            v4a_truncation: None,
-                                                                            v4a_validation: None,
-                                                                            decision: "completed",
-                                                                            repairs: apply_patch_repairs_value.as_ref(),
-                                                                        },
-                                                                    );
-                                                                }
                                                                 final_outputs_map.insert(tool_output_index, tc_val);
                                                             }
                                                         }
                                                     }
                                                 }
 
-                                                // 处理 groundingMetadata (搜索引文)
+                                                // Process:  groundingMetadata (搜索引文)
                                                 if let Some(grounding) = candidate.get("groundingMetadata") {
                                                     let mut grounding_text = String::new();
                                                     if let Some(queries) = grounding.get("webSearchQueries").and_then(|q| q.as_array()) {

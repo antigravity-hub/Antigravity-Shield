@@ -1,4 +1,8 @@
 /**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
+/**
  * Predictive Burn Rate & Fleet Quota Sustainability Engine
  * 
  * Mathematically calculates:
@@ -9,6 +13,9 @@
  * - Deficit / Surplus gap hours before weekly reset
  * - Normalized gauge angle (0 to 180 deg)
  */
+
+import { getDistinctCapacityUnits } from './familyGroup';
+import { getAccountWeeklyReset, getWeeklyTokenQuota } from './quota';
 
 export interface BurnVelocityMetrics {
   sustainabilityRatio: number; // S: <1 means burning faster than time; >1 means surplus
@@ -67,41 +74,38 @@ export function calculateAccountBurnVelocity(
   now = Date.now(),
   windowHours = 168 // 7 days default
 ): BurnVelocityMetrics {
-  let quotaRemainingPct = 100;
+  let quotaRemainingPct = 0;
   let resetTimeMs = now + windowHours * 3600 * 1000;
 
-  // 1. Extract weekly quota from quota_groups
-  const weeklyBucket = account.quota?.quota_groups
-    ?.flatMap((g) => g.buckets || [])
-    ?.find(
-      (b) =>
-        b?.window?.toLowerCase().includes('week') ||
-        b?.bucket_id?.toLowerCase().includes('week')
-    );
-
-  if (weeklyBucket) {
-    if (typeof weeklyBucket.remaining_fraction === 'number') {
+  // 1. Extract weekly quota and cycle reset via unified quota engine
+  const weeklyQuota = getWeeklyTokenQuota(account as any);
+  if (weeklyQuota.percentage !== null) {
+    quotaRemainingPct = Math.max(0, Math.min(100, weeklyQuota.percentage));
+  } else {
+    const weeklyBucket = account.quota?.quota_groups
+      ?.flatMap((g) => g.buckets || [])
+      ?.find(
+        (b) =>
+          b?.window?.toLowerCase().includes('week') ||
+          b?.bucket_id?.toLowerCase().includes('week')
+      );
+    if (weeklyBucket && typeof weeklyBucket.remaining_fraction === 'number') {
       quotaRemainingPct = Math.max(0, Math.min(100, weeklyBucket.remaining_fraction * 100));
-    }
-    if (weeklyBucket.reset_time) {
-      const parsed = new Date(weeklyBucket.reset_time).getTime();
-      if (!isNaN(parsed) && parsed > now) {
-        resetTimeMs = parsed;
+    } else if (account.quota?.models && account.quota.models.length > 0) {
+      const numericModels = account.quota.models
+        .map((m) => m.percentage)
+        .filter((p): p is number => typeof p === 'number');
+      if (numericModels.length > 0) {
+        quotaRemainingPct = Math.min(...numericModels);
       }
     }
-  } else if (account.quota?.models && account.quota.models.length > 0) {
-    const primary =
-      account.quota.models.find(
-        (m) => m.name?.toLowerCase().includes('pro') || m.name?.toLowerCase().includes('flash')
-      ) || account.quota.models[0];
-    if (primary && typeof primary.percentage === 'number') {
-      quotaRemainingPct = Math.max(0, Math.min(100, primary.percentage));
-    }
-    if (primary?.reset_time) {
-      const parsed = new Date(primary.reset_time).getTime();
-      if (!isNaN(parsed) && parsed > now) {
-        resetTimeMs = parsed;
-      }
+  }
+
+  const weeklyReset = getAccountWeeklyReset(account as any);
+  if (weeklyReset.resetTime) {
+    const parsed = new Date(weeklyReset.resetTime).getTime();
+    if (!isNaN(parsed) && parsed > now) {
+      resetTimeMs = parsed;
     }
   }
 
@@ -179,20 +183,14 @@ export function calculateAccountBurnVelocity(
 
   const timeRemainingHours = Math.max(0.1, (resetTimeMs - now) / (1000 * 3600));
   const timeRemainingPct = Math.max(0.1, Math.min(100, (timeRemainingHours / windowHours) * 100));
-  const timeElapsedHours = Math.max(0.5, windowHours - timeRemainingHours);
+  // Statistical smoothing: require a baseline of at least 12 hours for weekly window extrapolation
+  // to prevent dividing by tiny fractions (<1h) right after a cycle reset.
+  const timeElapsedHours = Math.max(12, windowHours - timeRemainingHours);
   const quotaUsedPct = Math.max(0, 100 - quotaRemainingPct);
 
-  // Velocity in % per hour
-  const hourlyBurnRatePct = quotaUsedPct > 0.5 ? quotaUsedPct / timeElapsedHours : 0;
-
-  // Sustainability Ratio S = Q_rem% / T_rem%
-  let sustainabilityRatio = 1.0;
-  if (quotaUsedPct <= 0.5) {
-    // Virtually untouched
-    sustainabilityRatio = 2.0;
-  } else {
-    sustainabilityRatio = quotaRemainingPct / timeRemainingPct;
-  }
+  // Velocity in % per hour (bounded by the 5-hour rolling limit rate ceiling of 20%/hr)
+  const rawBurnRate = quotaUsedPct > 0.5 ? quotaUsedPct / timeElapsedHours : 0;
+  const hourlyBurnRatePct = Math.min(20.0, rawBurnRate);
 
   // Runway in hours
   let runwayHoursRemaining = 999;
@@ -211,6 +209,17 @@ export function calculateAccountBurnVelocity(
   const isDepletedBeforeReset = gapHours > 0.5 && quotaRemainingPct < 100;
   const deficitHours = isDepletedBeforeReset ? Math.round(gapHours) : 0;
   const surplusHours = !isDepletedBeforeReset ? Math.round(Math.max(0, -gapHours)) : 0;
+
+  // Unified Mathematical Sustainability Ratio: S = Runway / TimeToReset
+  // Invariant: S >= 1.0 <=> Runway >= TimeToReset <=> isDepletedBeforeReset is false
+  let sustainabilityRatio = 1.0;
+  if (quotaUsedPct <= 0.5 || hourlyBurnRatePct <= 0.005) {
+    // Virtually untouched
+    sustainabilityRatio = 2.0;
+  } else {
+    const rawRatio = runwayHoursRemaining / timeRemainingHours;
+    sustainabilityRatio = Math.max(0.0, Math.min(2.5, rawRatio));
+  }
 
   // Zones & Colors
   let zone: BurnVelocityMetrics['zone'] = 'balanced';
@@ -232,12 +241,12 @@ export function calculateAccountBurnVelocity(
     zone = 'balanced';
     zoneLabel = 'Balanced Pace';
     zoneTag = 'NEUTRAL';
-    zoneColor = '#38bdf8'; // Sky Blue
+    zoneColor = '#4ade9a'; // Seafoam Mid
   } else if (sustainabilityRatio <= 1.6) {
     zone = 'safe';
     zoneLabel = 'Safe Reserve';
     zoneTag = 'BUY';
-    zoneColor = '#06b6d4'; // Cyan
+    zoneColor = '#93e9be'; // Seafoam Core Green
   } else {
     zone = 'surplus';
     zoneLabel = 'Full Surplus';
@@ -255,21 +264,21 @@ export function calculateAccountBurnVelocity(
   }
 
   return {
-    sustainabilityRatio: Number(sustainabilityRatio.toFixed(2)),
-    hourlyBurnRatePct: Number(hourlyBurnRatePct.toFixed(2)),
-    runwayHoursRemaining: Math.round(runwayHoursRemaining),
+    sustainabilityRatio: isNaN(sustainabilityRatio) ? 1.0 : Number(sustainabilityRatio.toFixed(2)),
+    hourlyBurnRatePct: isNaN(hourlyBurnRatePct) ? 0 : Number(hourlyBurnRatePct.toFixed(2)),
+    runwayHoursRemaining: isNaN(runwayHoursRemaining) ? 168 : Math.round(runwayHoursRemaining),
     projectedDepletionDate,
     isDepletedBeforeReset,
-    deficitHours,
-    surplusHours,
+    deficitHours: isNaN(deficitHours) ? 0 : deficitHours,
+    surplusHours: isNaN(surplusHours) ? 0 : surplusHours,
     zone,
     zoneLabel,
     zoneTag,
     zoneColor,
-    gaugeAngle: Math.round(gaugeAngle),
-    timeRemainingHours: Math.round(timeRemainingHours),
-    quotaRemainingPct: Math.round(quotaRemainingPct),
-    timeRemainingPct: Math.round(timeRemainingPct),
+    gaugeAngle: isNaN(gaugeAngle) ? 90 : Math.round(gaugeAngle),
+    timeRemainingHours: isNaN(timeRemainingHours) ? 168 : Math.round(timeRemainingHours),
+    quotaRemainingPct: isNaN(quotaRemainingPct) ? 100 : Math.round(quotaRemainingPct),
+    timeRemainingPct: isNaN(timeRemainingPct) ? 100 : Math.round(timeRemainingPct),
     sessionRemainingPct,
     sessionResetTimeMs,
     sessionRunwayMinutes,
@@ -284,25 +293,26 @@ export function calculateAccountBurnVelocity(
  */
 export function calculateFleetBurnVelocity(
   accounts: AccountLike[],
-  now = Date.now()
+  now = Date.now(),
+  currentAccountId?: string | null
 ): BurnVelocityMetrics {
   if (!accounts || accounts.length === 0) {
     return {
-      sustainabilityRatio: 1.0,
+      sustainabilityRatio: 0,
       hourlyBurnRatePct: 0,
-      runwayHoursRemaining: 168,
+      runwayHoursRemaining: 0,
       projectedDepletionDate: null,
       isDepletedBeforeReset: false,
       deficitHours: 0,
-      surplusHours: 168,
+      surplusHours: 0,
       zone: 'balanced',
-      zoneLabel: 'Balanced Pace',
+      zoneLabel: 'No Accounts',
       zoneTag: 'NEUTRAL',
-      zoneColor: '#38bdf8',
+      zoneColor: '#64748b',
       gaugeAngle: 90,
-      timeRemainingHours: 168,
-      quotaRemainingPct: 100,
-      timeRemainingPct: 100,
+      timeRemainingHours: 0,
+      quotaRemainingPct: 0,
+      timeRemainingPct: 0,
     };
   }
 
@@ -318,79 +328,183 @@ export function calculateFleetBurnVelocity(
   // Fallback to all accounts if every account is currently disabled/blocked
   const targetAccounts = activeAccounts.length > 0 ? activeAccounts : accounts;
 
+  // Deduplicate pooled family accounts into single capacity units so family pools are not counted multiple times
+  const distinctCapacityAccounts = getDistinctCapacityUnits(targetAccounts, currentAccountId);
+
+  // 2. Extract baseline parameters for each distinct capacity unit (family pool or independent account)
+  interface AccountSimItem {
+    id: string;
+    quotaPct: number;
+    timeRemainingHours: number;
+    hourlyBurnRatePct: number;
+  }
+
+  const accountItems: AccountSimItem[] = [];
   let totalQuotaRem = 0;
   let totalTimeRemPct = 0;
   let totalTimeRemHours = 0;
   let totalBurnRate = 0;
-  let validAccounts = 0;
 
-  for (const acc of targetAccounts) {
+  for (const acc of distinctCapacityAccounts) {
     const m = calculateAccountBurnVelocity(acc, now);
     totalQuotaRem += m.quotaRemainingPct;
     totalTimeRemPct += m.timeRemainingPct;
     totalTimeRemHours += m.timeRemainingHours;
     totalBurnRate += m.hourlyBurnRatePct;
-    validAccounts++;
+
+    accountItems.push({
+      id: acc.id || String(accountItems.length),
+      quotaPct: m.quotaRemainingPct,
+      timeRemainingHours: Math.max(0.1, m.timeRemainingHours),
+      hourlyBurnRatePct: m.hourlyBurnRatePct,
+    });
   }
 
-  if (validAccounts === 0) {
+  const validCount = accountItems.length;
+  if (validCount === 0) {
     return {
-      sustainabilityRatio: 1.0,
+      sustainabilityRatio: 0,
       hourlyBurnRatePct: 0,
-      runwayHoursRemaining: 168,
+      runwayHoursRemaining: 0,
       projectedDepletionDate: null,
       isDepletedBeforeReset: false,
       deficitHours: 0,
-      surplusHours: 168,
-      zone: 'balanced',
-      zoneLabel: 'Balanced Pace',
+      surplusHours: 0,
+      zone: 'critical',
+      zoneLabel: 'Unsynced Fleet',
       zoneTag: 'NEUTRAL',
-      zoneColor: '#38bdf8',
+      zoneColor: '#64748b',
       gaugeAngle: 90,
-      timeRemainingHours: 168,
-      quotaRemainingPct: 100,
-      timeRemainingPct: 100,
+      timeRemainingHours: 0,
+      quotaRemainingPct: 0,
+      timeRemainingPct: 0,
     };
   }
 
-  // Aggregate pool metrics across active accounts
-  const avgQuotaRem = totalQuotaRem / validAccounts;
-  const avgTimeRemPct = totalTimeRemPct / validAccounts;
-  const avgTimeRemHours = totalTimeRemHours / validAccounts;
-  const avgBurnRate = totalBurnRate / validAccounts;
+  // Aggregate statistical averages across active accounts
+  const avgQuotaRem = totalQuotaRem / validCount;
+  const avgTimeRemPct = totalTimeRemPct / validCount;
+  const avgTimeRemHours = totalTimeRemHours / validCount;
+  const avgBurnRate = totalBurnRate / validCount;
 
-  // Best Method: Pooled Aggregate Ratio (Ratio of Totals) with robust boundary safeguards
-  // S_fleet = (Total Quota Remaining) / (Total Time Remaining)
+  // 3. Discrete-Event Rolling Renewal Simulation (Multi-Server Replenishment Horizon)
+  // Concurrency-capped fleet burn velocity:
+  // In reality, a single developer or pair only consumes through active client channels (IDE, Platform, CLI),
+  // typically 1 to 2 streams in parallel. Blindly summing past historical depletions across all N accounts
+  // creates an artificial N-fold multiplier (Parallel Fallacy).
+  const activeStreamsCount = Math.min(
+    2.0,
+    Math.max(
+      1.0,
+      distinctCapacityAccounts.filter(
+        (a: any) => a.active_targets && Object.keys(a.active_targets).length > 0
+      ).length
+    )
+  );
+
+  const maxIndividualBurn = Math.min(20.0, Math.max(...accountItems.map((a) => a.hourlyBurnRatePct), 0));
+  const maxFleetBurnCap = activeStreamsCount * 20.0;
+  const totalFleetBurnRatePerHour = Math.min(
+    maxFleetBurnCap,
+    Math.min(
+      totalBurnRate,
+      Math.max(maxIndividualBurn, avgBurnRate * activeStreamsCount)
+    )
+  );
+
+  const HORIZON_HOURS = 336;
+  const DT = 0.5;
+
+  const simQuota = accountItems.map((a) => a.quotaPct);
+  const simNextReset = accountItems.map((a) => a.timeRemainingHours);
+
+  let firstDepletionHour: number | null = null;
+  let shortfallDurationHours = 0;
+
+  if (totalFleetBurnRatePerHour > 0.005) {
+    for (let t = 0; t <= HORIZON_HOURS; t += DT) {
+      // Phase A: Replenishments (Discrete renewal impulse)
+      for (let i = 0; i < validCount; i++) {
+        if (t >= simNextReset[i]) {
+          simQuota[i] = 100; // Account reaches reset timestamp: full 100% capacity renewed
+          simNextReset[i] += 168; // Next weekly replenishment
+        }
+      }
+
+      // Phase B: Total available capacity in the fleet pool
+      let currentPoolQuota = 0;
+      for (let i = 0; i < validCount; i++) {
+        if (simQuota[i] > 0) {
+          currentPoolQuota += simQuota[i];
+        }
+      }
+
+      // Phase C: Detect simultaneous fleet exhaustion (outage)
+      if (currentPoolQuota <= 0.05) {
+        if (firstDepletionHour === null) {
+          firstDepletionHour = t;
+          const nextRecovery = Math.min(...simNextReset);
+          shortfallDurationHours = Math.max(0.5, nextRecovery - t);
+          break; // First outage found
+        }
+      }
+
+      // Phase D: Drain pool proportionally across active accounts
+      const drain = Math.min(currentPoolQuota, totalFleetBurnRatePerHour * DT);
+      if (currentPoolQuota > 0) {
+        for (let i = 0; i < validCount; i++) {
+          if (simQuota[i] > 0) {
+            const share = simQuota[i] / currentPoolQuota;
+            simQuota[i] = Math.max(0, simQuota[i] - drain * share);
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Synthesize Fleet Runway, Sustainability & Deficit Metrics
+  let runwayHoursRemaining = 999;
+  let isDepletedBeforeReset = false;
+  let deficitHours = 0;
+  let surplusHours = 0;
+  let projectedDepletionDate: Date | null = null;
   let sustainabilityRatio = 1.0;
 
-  if (avgQuotaRem <= 0.05) {
-    sustainabilityRatio = 0.0;
-  } else if (avgQuotaRem >= 99.5 && avgBurnRate <= 0.005) {
-    // Virtually untouched fleet quota
+  if (avgBurnRate <= 0.005) {
+    // Virtually zero consumption activity
+    runwayHoursRemaining = 999;
+    isDepletedBeforeReset = false;
+    deficitHours = 0;
+    surplusHours = Math.round(avgTimeRemHours);
     sustainabilityRatio = 2.0;
-  } else {
-    // Epsilon guard: remaining time guarded to at least 1.0% (~1.68 hours) to prevent division explosion
-    const safeTimeRemPct = Math.max(1.0, avgTimeRemPct);
-    const rawRatio = avgQuotaRem / safeTimeRemPct;
-    // Bound the ratio cleanly between 0.0 and 2.5
-    sustainabilityRatio = Math.max(0.0, Math.min(2.5, rawRatio));
-  }
-
-  let runwayHoursRemaining = 999;
-  if (avgBurnRate > 0.005) {
-    runwayHoursRemaining = avgQuotaRem / avgBurnRate;
-  }
-
-  let projectedDepletionDate: Date | null = null;
-  if (runwayHoursRemaining < 999 && avgQuotaRem > 0) {
+  } else if (firstDepletionHour !== null) {
+    // Real fleet outage detected before subsequent renewal arrives
+    runwayHoursRemaining = Math.max(0, Math.round(firstDepletionHour));
+    isDepletedBeforeReset = true;
+    deficitHours = Math.max(1, Math.round(shortfallDurationHours));
+    surplusHours = 0;
     projectedDepletionDate = new Date(now + runwayHoursRemaining * 3600 * 1000);
+
+    // Guaranteed mathematical consistency: S < 1.0 <=> isDepletedBeforeReset is true
+    const recoveryHour = firstDepletionHour + shortfallDurationHours;
+    const rawRatio = recoveryHour > 0 ? firstDepletionHour / recoveryHour : 0;
+    sustainabilityRatio = Math.max(0.0, Math.min(0.99, rawRatio));
+  } else {
+    // Fleet is completely self-sustaining through staggered rolling renewals!
+    // No depletion occurs anywhere within the multi-cycle simulation horizon.
+    isDepletedBeforeReset = false;
+    deficitHours = 0;
+    runwayHoursRemaining = 999; // Perpetual runway past window
+    projectedDepletionDate = null;
+    surplusHours = Math.round(avgTimeRemHours);
+
+    // Sustainability Ratio: Fleet generation capacity (N * 100% / 168h) vs consumption demand
+    const renewalCapacityPerHour = validCount * (100 / 168);
+    const capacityRatio = renewalCapacityPerHour / Math.max(0.01, totalFleetBurnRatePerHour);
+    sustainabilityRatio = Math.max(1.05, Math.min(2.5, capacityRatio));
   }
 
-  const gapHours = avgTimeRemHours - runwayHoursRemaining;
-  const isDepletedBeforeReset = gapHours > 0.5 && avgQuotaRem < 100;
-  const deficitHours = isDepletedBeforeReset ? Math.round(gapHours) : 0;
-  const surplusHours = !isDepletedBeforeReset ? Math.round(Math.max(0, -gapHours)) : 0;
-
+  // Classification Zones & Speedometer Gauge Angle
   let zone: BurnVelocityMetrics['zone'] = 'balanced';
   let zoneLabel = 'Balanced Fleet';
   let zoneTag: BurnVelocityMetrics['zoneTag'] = 'NEUTRAL';
@@ -410,12 +524,12 @@ export function calculateFleetBurnVelocity(
     zone = 'balanced';
     zoneLabel = 'Balanced Sustainability';
     zoneTag = 'NEUTRAL';
-    zoneColor = '#38bdf8';
+    zoneColor = '#4ade9a';
   } else if (sustainabilityRatio <= 1.6) {
     zone = 'safe';
     zoneLabel = 'Healthy Fleet Buffer';
     zoneTag = 'BUY';
-    zoneColor = '#06b6d4';
+    zoneColor = '#93e9be';
   } else {
     zone = 'surplus';
     zoneLabel = 'Maximum Quota Surplus';
@@ -432,20 +546,20 @@ export function calculateFleetBurnVelocity(
   }
 
   return {
-    sustainabilityRatio: Number(sustainabilityRatio.toFixed(2)),
-    hourlyBurnRatePct: Number(avgBurnRate.toFixed(2)),
-    runwayHoursRemaining: Math.round(runwayHoursRemaining),
+    sustainabilityRatio: isNaN(sustainabilityRatio) ? 1.0 : Number(sustainabilityRatio.toFixed(2)),
+    hourlyBurnRatePct: isNaN(totalFleetBurnRatePerHour) ? 0 : Number(totalFleetBurnRatePerHour.toFixed(2)),
+    runwayHoursRemaining: isNaN(runwayHoursRemaining) ? 168 : Math.round(runwayHoursRemaining),
     projectedDepletionDate,
     isDepletedBeforeReset,
-    deficitHours,
-    surplusHours,
+    deficitHours: isNaN(deficitHours) ? 0 : deficitHours,
+    surplusHours: isNaN(surplusHours) ? 0 : surplusHours,
     zone,
     zoneLabel,
     zoneTag,
     zoneColor,
-    gaugeAngle: Math.round(gaugeAngle),
-    timeRemainingHours: Math.round(avgTimeRemHours),
-    quotaRemainingPct: Math.round(avgQuotaRem),
-    timeRemainingPct: Math.round(avgTimeRemPct),
+    gaugeAngle: isNaN(gaugeAngle) ? 90 : Math.round(gaugeAngle),
+    timeRemainingHours: isNaN(avgTimeRemHours) ? 168 : Math.round(avgTimeRemHours),
+    quotaRemainingPct: isNaN(avgQuotaRem) ? 100 : Math.round(avgQuotaRem),
+    timeRemainingPct: isNaN(avgTimeRemPct) ? 100 : Math.round(avgTimeRemPct),
   };
 }

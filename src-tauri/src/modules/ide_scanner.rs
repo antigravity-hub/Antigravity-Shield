@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,6 +49,27 @@ pub fn record_heartbeat(payload: ToolkitHeartbeatPayload) {
     }
 }
 
+/// Touch heartbeat on any incoming toolkit activity (e.g. command polling)
+pub fn touch_heartbeat(ide: Option<&str>, email: Option<&str>) {
+    if let Ok(mut lock) = LAST_HEARTBEAT.write() {
+        *lock = Some(Instant::now());
+    }
+    if let Some(ide_name) = ide {
+        if !ide_name.trim().is_empty() {
+            if let Ok(mut lock) = ACTIVE_IDE_NAME.write() {
+                *lock = Some(ide_name.to_string());
+            }
+        }
+    }
+    if let Some(active_email) = email {
+        if !active_email.trim().is_empty() {
+            if let Ok(mut lock) = ACTIVE_EMAIL.write() {
+                *lock = Some(active_email.to_string());
+            }
+        }
+    }
+}
+
 pub fn get_connection_status() -> ToolkitConnectionStatus {
     let last = LAST_HEARTBEAT.read().ok().and_then(|guard| *guard);
     let ide = ACTIVE_IDE_NAME.read().ok().and_then(|guard| guard.clone());
@@ -59,8 +83,8 @@ pub fn get_connection_status() -> ToolkitConnectionStatus {
     match last {
         Some(instant) => {
             let elapsed = instant.elapsed().as_secs();
-            // Connected if ping received in the last 45 seconds
-            let is_connected = elapsed <= 45;
+            // Connected if ping received in the last 60 seconds
+            let is_connected = elapsed <= 90;
             ToolkitConnectionStatus {
                 is_connected,
                 active_ide: if is_connected { ide } else { None },
@@ -84,8 +108,18 @@ pub fn get_connection_status() -> ToolkitConnectionStatus {
 pub fn is_toolkit_connected() -> bool {
     let last = LAST_HEARTBEAT.read().ok().and_then(|guard| *guard);
     match last {
-        Some(instant) => instant.elapsed().as_secs() <= 45,
+        Some(instant) => instant.elapsed().as_secs() <= 90,
         None => false,
+    }
+}
+
+pub fn get_active_ide_email() -> Option<String> {
+    let last = LAST_HEARTBEAT.read().ok().and_then(|guard| *guard);
+    match last {
+        Some(instant) if instant.elapsed().as_secs() <= 90 => {
+            ACTIVE_EMAIL.read().ok().and_then(|guard| guard.clone())
+        }
+        _ => None,
     }
 }
 
@@ -421,15 +455,39 @@ pub fn get_bundled_vsix_path() -> Option<PathBuf> {
         }
     }
 
-    // 3. Development fallback
-    for v in &["2.7.2", "2.7.1", "2.7.0", "2.6.1", "2.6.0", "2.5.9", "2.5.8", "2.5.7", "2.5.6", "2.5.5", "2.5.3", "2.5.2", "2.5.1", "2.5.0", "2.4.3", "2.4.2", "2.4.1", "2.4.0", "2.3.0", "2.2.0", "2.1.1", "1.0.1", "1.0.0"] {
-        let cand = PathBuf::from(format!(
-            r"d:\Ershad Zolfi\programming\coding with Gemini\antigravity-toolkit-extension\antigravity-toolkit-{}.vsix",
-            v
-        ));
-        if cand.exists() {
-            return Some(cand);
+    // 3. Dynamic Development Directory Scan
+    let dev_dirs = [
+        PathBuf::from(r"d:\Ershad Zolfi\programming\coding with Gemini\antigravity-toolkit-extension"),
+        PathBuf::from("../antigravity-toolkit-extension"),
+    ];
+    let mut best_cand: Option<(String, PathBuf)> = None;
+    for dev_dir in &dev_dirs {
+        if dev_dir.exists() {
+            if let Ok(entries) = std::fs::read_dir(dev_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if name.starts_with("antigravity-toolkit-") && name.ends_with(".vsix") && !name.contains("beta") {
+                            let ver = get_vsix_version(&path).unwrap_or_default();
+                            match &best_cand {
+                                Some((current_ver, _)) => {
+                                    if is_version_newer(&ver, current_ver) {
+                                        best_cand = Some((ver, path));
+                                    }
+                                }
+                                None => {
+                                    best_cand = Some((ver, path));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+    if let Some((_, path)) = best_cand {
+        return Some(path);
     }
 
     None
@@ -562,7 +620,7 @@ pub fn get_vsix_version(vsix_path: &Path) -> Option<String> {
         }
     }
 
-    Some("2.4.2".to_string())
+    Some("2.7.9".to_string())
 }
 
 /// Returns the highest installed version of antigravity-toolkit extension in target directories
@@ -628,8 +686,9 @@ pub fn get_installed_toolkit_version(subdirs: &[&str]) -> Option<String> {
 /// Compares two semver strings: returns true if candidate is strictly newer than current
 pub fn is_version_newer(candidate: &str, current: &str) -> bool {
     fn parse_parts(v: &str) -> Vec<u32> {
-        v.trim_start_matches('v')
-            .split('.')
+        let clean = v.trim_start_matches('v');
+        let base = clean.split('-').next().unwrap_or(clean);
+        base.split('.')
             .filter_map(|s| s.parse::<u32>().ok())
             .collect()
     }
@@ -660,10 +719,28 @@ pub fn check_and_auto_upgrade_toolkit() -> Result<bool, String> {
     };
 
     let target_ver = get_vsix_version(&vsix_path).unwrap_or_else(|| "2.4.2".to_string());
-    let installed_ver = get_installed_toolkit_version(&[".antigravity-ide", ".antigravity"]);
+    let installed_ver = get_installed_toolkit_version(&[
+        ".antigravity-ide",
+        ".antigravity",
+        ".vscode",
+        ".vscode-insiders",
+        "Antigravity IDE",
+        "Antigravity",
+    ]);
 
     let should_upgrade = match installed_ver.as_deref() {
-        None => true,
+        None => {
+            // Only auto-install if Antigravity IDE executable is found on system and extension is missing
+            crate::modules::process::get_antigravity_executable_path(Some("ide")).is_some()
+                && !check_extension_installed(&[
+                    ".antigravity-ide",
+                    ".antigravity",
+                    ".vscode",
+                    ".vscode-insiders",
+                    "Antigravity IDE",
+                    "Antigravity",
+                ])
+        }
         Some(inst) => is_version_newer(&target_ver, inst),
     };
 

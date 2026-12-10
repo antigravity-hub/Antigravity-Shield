@@ -1,22 +1,25 @@
-import { LayoutDashboard, Users, Network, Activity, BarChart3, Settings, Lock } from 'lucide-react';
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
+import { LayoutDashboard, Users, Network, Activity, BarChart3, Settings, Lock, Layers } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useConfigStore } from '../../stores/useConfigStore';
-import { isTauri, isLinux } from '../../utils/env';
+import { isTauri } from '../../utils/env';
 import { NavLogo } from './NavLogo';
 import { NavMenu } from './NavMenu';
 import { NavSettings } from './NavSettings';
-import { ToolkitIntegrationModal } from './ToolkitIntegrationModal';
 import type { NavItem } from './constants';
 import { CONTAINER_MAX_WIDTH } from '../../constants/layout';
 
 /**
  * Navbar 主组件
  * 
- * 职责: 只负责布局 and 状态管理,不处理响应式细节
- * 响应式逻辑由各个子组件独立处理
+ * 职责: 只负责布局 and State management,不handleresponse式细节
+ * response式逻辑由各个子组件独立handle
  */
 function Navbar() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const { config, saveConfig } = useConfigStore();
 
     // 创建导航项(包含翻译后的标签)
@@ -24,80 +27,67 @@ function Navbar() {
         { path: '/', label: t('nav.dashboard'), icon: LayoutDashboard, priority: 'high' },
         { path: '/accounts', label: t('nav.accounts'), icon: Users, priority: 'high' },
         { path: '/api-proxy', label: t('nav.proxy'), icon: Network, priority: 'high' },
+        { path: '/ecosystem', label: t('nav.ecosystem', 'Skills & MCP'), icon: Layers, priority: 'high' },
         { path: '/monitor', label: t('nav.call_records'), icon: Activity, priority: 'medium' },
-        { path: '/token-stats', label: t('nav.token_stats', 'Token 统计'), icon: BarChart3, priority: 'low' },
+        { path: '/token-stats', label: t('nav.token_stats', 'Token Stats'), icon: BarChart3, priority: 'low' },
         { path: '/user-token', label: t('nav.user_token', 'User Tokens'), icon: Users, priority: 'low' },
         { path: '/security', label: t('nav.security'), icon: Lock, priority: 'low' },
         { path: '/settings', label: t('nav.settings'), icon: Settings, priority: 'high' },
     ];
 
-    // 主题切换逻辑(带 View Transition 动画)
-    const toggleTheme = async (event: React.MouseEvent<HTMLButtonElement>) => {
-        if (!config) return;
+    // 主题切换逻辑
+    const toggleTheme = async () => {
+        const root = document.documentElement;
+        const isCurrentlyDark = root.classList.contains('dark');
+        const newTheme = isCurrentlyDark ? 'light' : 'dark';
 
-        const newTheme = config.theme === 'light' ? 'dark' : 'light';
-
-        // Use View Transition API if supported, but skip on Linux (may cause crash)
-        if ('startViewTransition' in document && !isLinux()) {
-            const x = event.clientX;
-            const y = event.clientY;
-            const endRadius = Math.hypot(
-                Math.max(x, window.innerWidth - x),
-                Math.max(y, window.innerHeight - y)
-            );
-
-            // @ts-ignore
-            const transition = document.startViewTransition(async () => {
-                saveConfig({
-                    ...config,
-                    theme: newTheme,
-                    language: config.language
-                }, true);
-            });
-
-            transition.ready.then(() => {
-                const isDarkMode = newTheme === 'dark';
-                const clipPath = isDarkMode
-                    ? [`circle(${endRadius}px at ${x}px ${y}px)`, `circle(0px at ${x}px ${y}px)`]
-                    : [`circle(0px at ${x}px ${y}px)`, `circle(${endRadius}px at ${x}px ${y}px)`];
-
-                document.documentElement.animate(
-                    {
-                        clipPath: clipPath
-                    },
-                    {
-                        duration: 500,
-                        easing: 'ease-in-out',
-                        fill: 'forwards',
-                        pseudoElement: isDarkMode ? '::view-transition-old(root)' : '::view-transition-new(root)'
-                    }
-                );
-            });
+        // Immediate synchronous DOM update
+        if (newTheme === 'dark') {
+            root.classList.add('dark');
+            root.setAttribute('data-theme', 'dark');
+            root.style.backgroundColor = '#060807';
         } else {
-            // Fallback: direct switch (Linux or browsers without View Transition)
+            root.classList.remove('dark');
+            root.setAttribute('data-theme', 'light');
+            root.style.backgroundColor = '#FAFBFC';
+        }
+        try {
+            localStorage.setItem('app-theme-preference', newTheme);
+        } catch {}
+
+        if (config) {
             await saveConfig({
                 ...config,
                 theme: newTheme,
-                language: config.language
             }, true);
         }
     };
 
     // 语言切换逻辑
     const handleLanguageChange = async (langCode: string) => {
-        if (!config) return;
+        i18n.changeLanguage(langCode);
+        document.documentElement.lang = langCode;
+        if (langCode === 'ar' || langCode === 'fa' || langCode.startsWith('fa-')) {
+            document.documentElement.dir = 'rtl';
+        } else {
+            document.documentElement.dir = 'ltr';
+        }
+        try {
+            localStorage.setItem('i18nextLng', langCode);
+        } catch {}
 
-        await saveConfig({
-            ...config,
-            language: langCode,
-            theme: config.theme
-        }, true);
+        if (config) {
+            await saveConfig({
+                ...config,
+                language: langCode,
+            }, true);
+        }
     };
 
     return (
         <nav
             style={{ position: 'sticky', top: 0, zIndex: 50 }}
-            className="pt-9 transition-all duration-200 bg-white/80 dark:bg-[#090d16]/85 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm"
+            className="pt-9 transition-all duration-200 bg-white/80 dark:bg-[#060807]/85 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm"
         >
             {/* 窗口拖拽区域 - Tauri 专用 */}
             {isTauri() && (
@@ -116,12 +106,12 @@ function Navbar() {
                         <NavLogo />
                     </div>
 
-                    {/* 导航菜单 - 自己处理响应式 */}
+                    {/* 导航菜单 - 自己handleresponse式 */}
                     <div className="flex-1 flex justify-center">
                         <NavMenu navItems={navItems} />
                     </div>
 
-                    {/* 设置按钮 - 自己处理响应式 */}
+                    {/* set按钮 - 自己handleresponse式 */}
                     <NavSettings
                         theme={(config?.theme as 'light' | 'dark') || 'light'}
                         currentLanguage={config?.language || 'en'}
@@ -130,9 +120,6 @@ function Navbar() {
                     />
                 </div>
             </div>
-
-            {/* Antigravity Toolkit & IDE Integration Modal */}
-            <ToolkitIntegrationModal />
         </nav>
     );
 }

@@ -1,5 +1,8 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 #![allow(dead_code)]
-// 预留缓存实现，当前未在生产路径启用
+// 预留缓存实现，current未在生产路径enabled
 
 use once_cell::sync::Lazy;
 use serde_json::Value;
@@ -12,7 +15,7 @@ use std::time::Instant;
 struct CacheEntry {
     /// 清洗后的 Schema
     schema: Value,
-    /// 最后使用时间
+    /// Last used time
     last_used: Instant,
     /// 命中次数
     hit_count: usize,
@@ -29,7 +32,7 @@ struct SchemaCache {
 /// 缓存统计
 #[derive(Default, Clone, Debug)]
 pub struct CacheStats {
-    /// 总请求次数
+    /// 总request次数
     pub total_requests: usize,
     /// 缓存命中次数
     pub cache_hits: usize,
@@ -56,12 +59,12 @@ impl SchemaCache {
         }
     }
 
-    /// 获取缓存条目
+    /// Get: 缓存条目
     fn get(&mut self, key: &str) -> Option<Value> {
         self.stats.total_requests += 1;
 
         if let Some(entry) = self.cache.get_mut(key) {
-            // 更新使用时间和命中次数
+            // Update: 使用时间和命中次数
             entry.last_used = Instant::now();
             entry.hit_count += 1;
             self.stats.cache_hits += 1;
@@ -74,7 +77,7 @@ impl SchemaCache {
 
     /// 插入缓存条目
     fn insert(&mut self, key: String, schema: Value) {
-        // 检查缓存大小,如果超过限制则清理
+        // Check: 缓存大小,如果超过限制则清理
         const MAX_CACHE_SIZE: usize = 1000;
         if self.cache.len() >= MAX_CACHE_SIZE {
             self.evict_lru();
@@ -106,12 +109,12 @@ impl SchemaCache {
         }
     }
 
-    /// 获取缓存统计
+    /// Get: 缓存统计
     fn stats(&self) -> CacheStats {
         self.stats.clone()
     }
 
-    /// 清空缓存
+    /// 清empty缓存
     fn clear(&mut self) {
         self.cache.clear();
         self.stats = CacheStats::default();
@@ -132,7 +135,7 @@ fn compute_schema_hash(schema: &Value) -> String {
     let schema_str = schema.to_string();
     hasher.update(schema_str.as_bytes());
 
-    // 返回十六进制字符串的前 16 位 (足够唯一)
+    // Return: 十六进制字符串的前 16 位 (足够唯一)
     format!("{:x}", hasher.finalize())[..16].to_string()
 }
 
@@ -170,7 +173,7 @@ pub fn clean_json_schema_cached(schema: &mut Value, tool_name: &str) {
     }
 }
 
-/// 获取缓存统计信息
+/// Get: 缓存统计info
 pub fn get_cache_stats() -> CacheStats {
     SCHEMA_CACHE
         .read()
@@ -178,7 +181,7 @@ pub fn get_cache_stats() -> CacheStats {
         .unwrap_or_default()
 }
 
-/// 清空缓存
+/// 清empty缓存
 pub fn clear_cache() {
     if let Ok(mut cache) = SCHEMA_CACHE.write() {
         cache.clear();
@@ -221,7 +224,7 @@ mod tests {
         clean_json_schema_cached(&mut schema2, tool_name);
 
         let stats = get_cache_stats();
-        // 验证有缓存命中
+        // Verify有缓存命中
         assert!(
             stats.cache_hits > 0,
             "Expected cache hits, got: {:?}",
@@ -241,7 +244,7 @@ mod tests {
             clean_json_schema_cached(&mut schema, &tool_name);
         }
 
-        // 验证缓存大小被限制
+        // Verify缓存大小被限制
         let stats = get_cache_stats();
         assert!(stats.total_requests > 0);
     }

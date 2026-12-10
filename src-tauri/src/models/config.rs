@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use crate::modules::cloudflared::CloudflaredConfig;
 use crate::proxy::ProxyConfig;
 use serde::{Deserialize, Serialize};
@@ -18,8 +21,10 @@ pub struct AppConfig {
     pub antigravity_ide_executable: Option<String>, // [NEW] Manually specified Antigravity IDE executable path
     pub antigravity_cli_executable: Option<String>, // [NEW] Manually specified Antigravity CLI (agy) path
     pub antigravity_args: Option<Vec<String>>,      // [NEW] Antigravity startup arguments
-    #[serde(default)]
-    pub auto_launch: bool,     // Launch on startup
+    #[serde(default = "default_true")]
+    pub auto_launch: bool,     // Launch on startup (Default: true in v6.0.0)
+    #[serde(default = "default_sidebar")]
+    pub navigation_layout: Option<String>, // Navigation layout mode (sidebar vs topbar)
     #[serde(default)]
     pub scheduled_warmup: ScheduledWarmupConfig, // [NEW] Scheduled warmup configuration
     #[serde(default)]
@@ -42,6 +47,8 @@ pub struct AppConfig {
     pub auto_switch_countdown_secs: u32, // Countdown seconds before auto-switch
     #[serde(default = "default_switch_threshold")]
     pub auto_switch_threshold_percentage: u32, // [NEW] Threshold percentage to trigger auto-switch (default 5%)
+    #[serde(default)]
+    pub v6_migrated: Option<bool>,
 }
 
 fn default_switch_threshold() -> u32 {
@@ -58,6 +65,10 @@ fn default_overlay_position() -> String {
 
 fn default_countdown_secs() -> u32 {
     30
+}
+
+fn default_sidebar() -> Option<String> {
+    Some("sidebar".to_string())
 }
 
 /// Scheduled warmup configuration
@@ -83,7 +94,7 @@ fn default_warmup_models() -> Vec<String> {
 impl ScheduledWarmupConfig {
     pub fn new() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             monitored_models: default_warmup_models(),
         }
     }
@@ -199,7 +210,7 @@ impl Default for CircuitBreakerConfig {
 impl AppConfig {
     pub fn new() -> Self {
         Self {
-            language: "zh".to_string(),
+            language: "en".to_string(),
             theme: "system".to_string(),
             auto_refresh: true,
             refresh_interval: 10,
@@ -211,7 +222,8 @@ impl AppConfig {
             antigravity_ide_executable: None,
             antigravity_cli_executable: None,
             antigravity_args: None,
-            auto_launch: false,
+            auto_launch: true,
+            navigation_layout: Some("sidebar".to_string()),
             scheduled_warmup: ScheduledWarmupConfig::default(),
             quota_protection: QuotaProtectionConfig::default(),
             pinned_quota_models: PinnedQuotaModelsConfig::default(),
@@ -223,6 +235,7 @@ impl AppConfig {
             overlay_position: "top-right".to_string(),
             auto_switch_countdown_secs: 30,
             auto_switch_threshold_percentage: 5,
+            v6_migrated: Some(true),
         }
     }
 }

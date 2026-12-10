@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use crate::proxy::monitor::{ProxyMonitor, ProxyRequestLog, ProxyStats};
 use crate::proxy::{ProxyConfig, ProxyPoolConfig, TokenManager};
 use serde::{Deserialize, Serialize};
@@ -7,7 +10,7 @@ use tauri::State;
 use tokio::sync::RwLock;
 use tokio::time::Duration;
 
-/// 反代服务状态
+/// 反代servicestatus
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProxyStatus {
     pub running: bool,
@@ -16,12 +19,12 @@ pub struct ProxyStatus {
     pub active_accounts: usize,
 }
 
-/// 反代服务全局状态
+/// 反代service全局status
 #[derive(Clone)]
 pub struct ProxyServiceState {
     pub instance: Arc<RwLock<Option<ProxyServiceInstance>>>,
     pub monitor: Arc<RwLock<Option<Arc<ProxyMonitor>>>>,
-    pub admin_server: Arc<RwLock<Option<AdminServerInstance>>>, // [NEW] 常驻管理服务器
+    pub admin_server: Arc<RwLock<Option<AdminServerInstance>>>, // [NEW] 常驻管理service器
     pub starting: Arc<AtomicBool>, // [NEW] 标识是否正在启动中，防止死锁
 }
 
@@ -31,7 +34,7 @@ pub struct AdminServerInstance {
     pub server_handle: tokio::task::JoinHandle<()>,
 }
 
-/// 反代服务实例
+/// 反代service实例
 pub struct ProxyServiceInstance {
     pub config: ProxyConfig,
     pub token_manager: Arc<TokenManager>,
@@ -49,7 +52,7 @@ impl ProxyServiceState {
     }
 }
 
-/// 启动反代服务 (Tauri 命令)
+/// 启动反代service (Tauri 命令)
 #[tauri::command]
 pub async fn start_proxy_service(
     config: ProxyConfig,
@@ -66,6 +69,17 @@ pub async fn start_proxy_service(
     .await
 }
 
+/// 启动反代service简写别名 (start_proxy)
+#[tauri::command]
+pub async fn start_proxy(
+    config: ProxyConfig,
+    state: State<'_, ProxyServiceState>,
+    cf_state: State<'_, crate::commands::cloudflared::CloudflaredState>,
+    app_handle: tauri::AppHandle,
+) -> Result<ProxyStatus, String> {
+    start_proxy_service(config, state, cf_state, app_handle).await
+}
+
 struct StartingGuard(Arc<AtomicBool>);
 impl Drop for StartingGuard {
     fn drop(&mut self) {
@@ -73,31 +87,31 @@ impl Drop for StartingGuard {
     }
 }
 
-/// 内部启动反代服务逻辑 (解耦版本)
+/// 内部启动反代service逻辑 (解耦版本)
 pub async fn internal_start_proxy_service(
     config: ProxyConfig,
     state: &ProxyServiceState,
     integration: crate::modules::integration::SystemManager,
     cloudflared_state: Arc<crate::commands::cloudflared::CloudflaredState>,
 ) -> Result<ProxyStatus, String> {
-    // 1. 检查状态并加锁
+    // 1. checkstatus并加锁
     {
         let instance_lock = state.instance.read().await;
         if instance_lock.is_some() {
-            return Err("服务已在运行中".to_string());
+            return Err("service已在运行中".to_string());
         }
     }
 
-    // 2. 检查是否正在启动中 (防止死锁 & 并发启动)
+    // 2. check是否正在启动中 (防止死锁 & 并发启动)
     if state
         .starting
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("服务正在启动中，请稍候...".to_string());
+        return Err("service正在启动中，请稍候...".to_string());
     }
 
-    // 使用自定义 Drop guard 确保无论成功失败都会重置 starting 状态
+    // 使用自定义 Drop guard 确保none论successfailed都会reset starting status
     let _starting_guard = StartingGuard(state.starting.clone());
 
     // Ensure monitor exists
@@ -129,7 +143,7 @@ pub async fn internal_start_proxy_service(
     )
     .await?;
 
-    // 2. [FIX] 复用管理服务器的 Token 管理器 (单实例，解决热更新同步问题)
+    // 2. [FIX] 复用管理service器的 Token 管理器 (单实例，解决热update同步问题)
     let token_manager = {
         let admin_lock = state.admin_server.read().await;
         admin_lock
@@ -140,20 +154,20 @@ pub async fn internal_start_proxy_service(
             .clone()
     };
 
-    // 同步配置到运行中的 TokenManager
+    // Synchronizeconfig到运行中的 TokenManager
     token_manager.start_auto_cleanup().await;
     token_manager
         .update_sticky_config(config.scheduling.clone())
         .await;
 
-    // [NEW] 加载熔断配置 (从主配置加载)
+    // [NEW] 加载熔断config (从主config加载)
     let app_config = crate::modules::config::load_app_config()
         .unwrap_or_else(|_| crate::models::AppConfig::new());
     token_manager
         .update_circuit_breaker_config(app_config.circuit_breaker)
         .await;
 
-    // 🆕 [FIX #820] 恢复固定账号模式设置
+    // 🆕 [FIX #820] 恢复固定account模式set
     if let Some(ref account_id) = config.preferred_account_id {
         token_manager
             .set_preferred_account(Some(account_id.clone()))
@@ -168,7 +182,7 @@ pub async fn internal_start_proxy_service(
         let zai_enabled = config.zai.enabled
             && !matches!(config.zai.dispatch_mode, crate::proxy::ZaiDispatchMode::Off);
         if !zai_enabled {
-            tracing::warn!("沒有可用賬號，反代邏輯將暫停，請通過管理界面添加。");
+            tracing::warn!("沒有可用賬號，反代邏輯將暫停，請通過管理界面add。");
             return Ok(ProxyStatus {
                 running: false,
                 port: config.port,
@@ -186,7 +200,7 @@ pub async fn internal_start_proxy_service(
         .axum_server
         .clone();
 
-    // 创建服务实例（逻辑启动）。不再保存假的 server_handle：
+    // 创建service实例（逻辑启动）。不再save假的 server_handle：
     // 监听任务的真实句柄已由 AdminServerInstance 持有（见 ensure_admin_server）。
     let instance = ProxyServiceInstance {
         config: config.clone(),
@@ -197,9 +211,12 @@ pub async fn internal_start_proxy_service(
     // [FIX] Ensure the server is logically running
     axum_server.set_running(true).await;
 
+    // [Safe Clean] Ensure Antigravity IDE and Platform settings.json are clean of any fatal http.proxy hijacking
+    let _ = crate::modules::antigravity_network_patcher::remove_proxy_from_settings();
+
     *instance_lock = Some(instance);
 
-    // 成功启动后，guard 在这里结束并重置 starting 是 OK 的
+    // Success启动后，guard 在这里结束并reset starting 是 OK 的
     // 但其实我们可以直接手动掉，或者相信 guard
     Ok(ProxyStatus {
         running: true,
@@ -209,7 +226,7 @@ pub async fn internal_start_proxy_service(
     })
 }
 
-/// 确保管理服务器正在运行
+/// 确保管理service器正在运行
 pub async fn ensure_admin_server(
     config: ProxyConfig,
     state: &ProxyServiceState,
@@ -236,10 +253,10 @@ pub async fn ensure_admin_server(
         monitor_lock.as_ref().unwrap().clone()
     };
 
-    // 默认空 TokenManager 用于管理界面
+    // defaultempty TokenManager 用于管理界面
     let app_data_dir = crate::modules::account::get_data_dir()?;
     let token_manager = Arc::new(TokenManager::new(app_data_dir));
-    // [NEW] 加载账号数据，否则管理界面统计为 0
+    // [NEW] 加载accountdata，otherwise管理界面统计为 0
     let _ = token_manager.load_accounts().await;
 
     let (axum_server, server_handle) = match crate::proxy::AxumServer::start(
@@ -264,7 +281,7 @@ pub async fn ensure_admin_server(
     .await
     {
         Ok((server, handle)) => (server, handle),
-        Err(e) => return Err(format!("启动管理服务器失败: {}", e)),
+        Err(e) => return Err(format!("启动管理service器failed: {}", e)),
     };
 
     *admin_lock = Some(AdminServerInstance {
@@ -272,44 +289,53 @@ pub async fn ensure_admin_server(
         server_handle,
     });
 
-    // [NEW] 初始化全局 Thinking Budget 配置
+    // [NEW] init全局 Thinking Budget configuration
     crate::proxy::update_thinking_budget_config(config.thinking_budget.clone());
-    // [NEW] 初始化全局系统提示词配置
+    // [NEW] initGlobal system prompt configuration
     crate::proxy::update_global_system_prompt_config(config.global_system_prompt.clone());
-    // [NEW] 初始化全局图像思维模式配置
+    // [NEW] init全局图像思维模式config
     crate::proxy::update_image_thinking_mode(config.image_thinking_mode.clone());
-    // [NEW] 初始化全局压缩等级配置
+    // [NEW] init全局压缩等级config
     crate::proxy::config::update_global_compression_level(
         config.experimental.compression_level.clone(),
         config.experimental.enable_usage_scaling,
     );
+    // [NEW] init IDE Argon Override config
+    crate::proxy::config::update_argon_override_config(config.ide_argon_override.clone());
 
     Ok(())
 }
 
-/// 停止反代服务
+/// 停止反代service
 #[tauri::command]
 pub async fn stop_proxy_service(state: State<'_, ProxyServiceState>) -> Result<(), String> {
     let mut instance_lock = state.instance.write().await;
 
     if instance_lock.is_none() {
-        return Err("服务未运行".to_string());
+        return Err("service未运行".to_string());
     }
 
-    // 停止 Axum 服务器 (仅逻辑停止，不杀死进程)
+    // 停止 Axum service器 (仅逻辑停止，不杀死进程)
     if let Some(instance) = instance_lock.take() {
         instance.token_manager.abort_background_tasks().await;
         instance.axum_server.set_running(false).await;
-        // 已移除 instance.axum_server.stop() 调用，防止杀死 Admin Server
+        // [Dual Ingress Auto-Cleanup] Automatically remove proxy settings when proxy service stops
+        let _ = crate::modules::antigravity_network_patcher::remove_proxy_from_settings();
     }
 
     Ok(())
 }
 
-/// 获取反代服务状态
+/// 停止反代service简写别名 (stop_proxy)
+#[tauri::command]
+pub async fn stop_proxy(state: State<'_, ProxyServiceState>) -> Result<(), String> {
+    stop_proxy_service(state).await
+}
+
+/// Get: 反代servicestatus
 #[tauri::command]
 pub async fn get_proxy_status(state: State<'_, ProxyServiceState>) -> Result<ProxyStatus, String> {
-    // 优先检查启动标志，避免被写锁阻塞
+    // 优先check启动标志，避免被写锁阻塞
     if state.starting.load(Ordering::SeqCst) {
         return Ok(ProxyStatus {
             running: false, // 逻辑上还没运行
@@ -338,7 +364,7 @@ pub async fn get_proxy_status(state: State<'_, ProxyServiceState>) -> Result<Pro
             }),
         },
         Err(_) => {
-            // 如果拿不到锁，说明正在进行写操作（可能是正在启动或停止中）
+            // If 拿不到锁，说明正在进行写操作（可能是正在启动或停止中）
             Ok(ProxyStatus {
                 running: false,
                 port: 0,
@@ -349,7 +375,7 @@ pub async fn get_proxy_status(state: State<'_, ProxyServiceState>) -> Result<Pro
     }
 }
 
-/// 获取反代服务统计
+/// Get: 反代service统计
 #[tauri::command]
 pub async fn get_proxy_stats(state: State<'_, ProxyServiceState>) -> Result<ProxyStats, String> {
     let monitor_lock = state.monitor.read().await;
@@ -360,7 +386,7 @@ pub async fn get_proxy_stats(state: State<'_, ProxyServiceState>) -> Result<Prox
     }
 }
 
-/// 获取反代请求日志
+/// Get: 反代request日志
 #[tauri::command]
 pub async fn get_proxy_logs(
     state: State<'_, ProxyServiceState>,
@@ -374,7 +400,7 @@ pub async fn get_proxy_logs(
     }
 }
 
-/// 设置监控开启状态
+/// Set监控开启status
 #[tauri::command]
 pub async fn set_proxy_monitor_enabled(
     state: State<'_, ProxyServiceState>,
@@ -387,7 +413,7 @@ pub async fn set_proxy_monitor_enabled(
     Ok(())
 }
 
-/// 清除反代请求日志
+/// 清除反代request日志
 #[tauri::command]
 pub async fn clear_proxy_logs(state: State<'_, ProxyServiceState>) -> Result<(), String> {
     let monitor_lock = state.monitor.read().await;
@@ -397,7 +423,7 @@ pub async fn clear_proxy_logs(state: State<'_, ProxyServiceState>) -> Result<(),
     Ok(())
 }
 
-/// 获取反代请求日志 (分页)
+/// Get: 反代request日志 (分页)
 #[tauri::command]
 pub async fn get_proxy_logs_paginated(
     limit: Option<usize>,
@@ -406,13 +432,13 @@ pub async fn get_proxy_logs_paginated(
     crate::modules::proxy_db::get_logs_summary(limit.unwrap_or(20), offset.unwrap_or(0))
 }
 
-/// 获取单条日志的完整详情
+/// Get: 单条日志的完整详情
 #[tauri::command]
 pub async fn get_proxy_log_detail(log_id: String) -> Result<ProxyRequestLog, String> {
     crate::modules::proxy_db::get_log_detail(&log_id)
 }
 
-/// 获取日志总数
+/// Get: 日志总数
 #[tauri::command]
 pub async fn get_proxy_logs_count() -> Result<u64, String> {
     crate::modules::proxy_db::get_logs_count()
@@ -449,7 +475,7 @@ pub async fn export_proxy_logs_json(file_path: String, json_data: String) -> Res
     Ok(count)
 }
 
-/// 获取带搜索条件的日志数量
+/// Get: 带搜索条件的日志数量
 #[tauri::command]
 pub async fn get_proxy_logs_count_filtered(
     filter: String,
@@ -458,7 +484,7 @@ pub async fn get_proxy_logs_count_filtered(
     crate::modules::proxy_db::get_logs_count_filtered(&filter, errors_only)
 }
 
-/// 获取带搜索条件的分页日志
+/// Get: 带搜索条件的分页日志
 #[tauri::command]
 pub async fn get_proxy_logs_filtered(
     filter: String,
@@ -475,7 +501,7 @@ pub fn generate_api_key() -> String {
     format!("sk-{}", uuid::Uuid::new_v4().simple())
 }
 
-/// 重新加载账号逻辑（接受 &ProxyServiceState 引用）
+/// 重新加载account逻辑（接受 &ProxyServiceState 引用）
 pub async fn reload_proxy_accounts_state(state: &ProxyServiceState) -> Result<usize, String> {
     let instance_lock = state.instance.read().await;
 
@@ -485,25 +511,25 @@ pub async fn reload_proxy_accounts_state(state: &ProxyServiceState) -> Result<us
         // won't be routed to the previously bound (wrong) account
         instance.token_manager.clear_all_sessions();
 
-        // 重新加载账号
+        // 重新加载account
         let count = instance
             .token_manager
             .load_accounts()
             .await
-            .map_err(|e| format!("重新加载账号失败: {}", e))?;
+            .map_err(|e| format!("重新加载accountfailed: {}", e))?;
         Ok(count)
     } else {
-        Err("服务未运行".to_string())
+        Err("service未运行".to_string())
     }
 }
 
-/// 重新加载账号（当主应用添加/删除账号时调用）
+/// 重新加载account（当主应用add/Delete account时调用）
 #[tauri::command]
 pub async fn reload_proxy_accounts(state: State<'_, ProxyServiceState>) -> Result<usize, String> {
     reload_proxy_accounts_state(&state).await
 }
 
-/// 更新模型映射表 (热更新)
+/// Update: model映射表 (热update)
 #[tauri::command]
 pub async fn update_model_mapping(
     config: ProxyConfig,
@@ -511,14 +537,14 @@ pub async fn update_model_mapping(
 ) -> Result<(), String> {
     let instance_lock = state.instance.read().await;
 
-    // 1. 如果服务正在运行，立即更新内存中的映射 (这里目前只更新了 anthropic_mapping 的 RwLock,
+    // 1. 如果service正在运行，立即update内存中的映射 (这里目前只update了 anthropic_mapping 的 RwLock,
     // 后续可以根据需要让 resolve_model_route 直接读取全量 config)
     if let Some(instance) = instance_lock.as_ref() {
         instance.axum_server.update_mapping(&config).await;
-        tracing::debug!("后端服务已接收全量模型映射配置");
+        tracing::debug!("后端service已接收全量model映射config");
     }
 
-    // 2. 无论是否运行，都保存到全局配置持久化
+    // 2. none论是否运行，都save到全局config持久化
     let mut app_config = crate::modules::config::load_app_config().map_err(|e| e)?;
     app_config.proxy.custom_mapping = config.custom_mapping;
     crate::modules::config::save_app_config(&app_config).map_err(|e| e)?;
@@ -645,7 +671,7 @@ pub async fn fetch_zai_models(
     Ok(models)
 }
 
-/// 获取当前调度配置
+/// Get: currentRouting & scheduling configuration
 #[tauri::command]
 pub async fn get_proxy_scheduling_config(
     state: State<'_, ProxyServiceState>,
@@ -658,7 +684,7 @@ pub async fn get_proxy_scheduling_config(
     }
 }
 
-/// 更新调度配置
+/// Update: Routing & scheduling configuration
 #[tauri::command]
 pub async fn update_proxy_scheduling_config(
     state: State<'_, ProxyServiceState>,
@@ -669,7 +695,7 @@ pub async fn update_proxy_scheduling_config(
         instance.token_manager.update_sticky_config(config).await;
         Ok(())
     } else {
-        Err("服务未运行，无法更新实时配置".to_string())
+        Err("service未运行，none法update实时config".to_string())
     }
 }
 
@@ -683,14 +709,22 @@ pub async fn clear_proxy_session_bindings(
         instance.token_manager.clear_all_sessions();
         Ok(())
     } else {
-        Err("服务未运行".to_string())
+        Err("service未运行".to_string())
     }
 }
 
-// ===== [FIX #820] 固定账号模式命令 =====
+/// 清除会话绑定简写别名 (clear_session_bindings)
+#[tauri::command]
+pub async fn clear_session_bindings(
+    state: State<'_, ProxyServiceState>,
+) -> Result<(), String> {
+    clear_proxy_session_bindings(state).await
+}
 
-/// 设置优先使用的账号（固定账号模式）
-/// 传入 account_id 启用固定模式，传入 null/空字符串恢复轮询模式
+// ===== [FIX #820] 固定account模式命令 =====
+
+/// Set优先使用的account（固定account模式）
+/// 传入 account_id enabled固定模式，传入 null/empty字符串恢复轮询模式
 #[tauri::command]
 pub async fn set_preferred_account(
     state: State<'_, ProxyServiceState>,
@@ -698,21 +732,21 @@ pub async fn set_preferred_account(
 ) -> Result<(), String> {
     let instance_lock = state.instance.read().await;
     if let Some(instance) = instance_lock.as_ref() {
-        // 过滤空字符串为 None
+        // Filterempty字符串为 None
         let cleaned_id = account_id.filter(|s| !s.trim().is_empty());
 
-        // 1. 更新内存状态
+        // 1. update内存status
         instance
             .token_manager
             .set_preferred_account(cleaned_id.clone())
             .await;
 
-        // 2. 持久化到配置文件 (修复 Issue #820 自动关闭问题)
+        // 2. 持久化到config文件 (修复 Issue #820 自动关闭问题)
         let mut app_config = crate::modules::config::load_app_config()
-            .map_err(|e| format!("加载配置失败: {}", e))?;
+            .map_err(|e| format!("加载configfailed: {}", e))?;
         app_config.proxy.preferred_account_id = cleaned_id.clone();
         crate::modules::config::save_app_config(&app_config)
-            .map_err(|e| format!("保存配置失败: {}", e))?;
+            .map_err(|e| format!("saveconfigfailed: {}", e))?;
 
         if let Some(ref id) = cleaned_id {
             tracing::info!(
@@ -725,11 +759,11 @@ pub async fn set_preferred_account(
 
         Ok(())
     } else {
-        Err("服务未运行".to_string())
+        Err("service未运行".to_string())
     }
 }
 
-/// 获取当前优先使用的账号ID
+/// Get: current优先使用的accountID
 #[tauri::command]
 pub async fn get_preferred_account(
     state: State<'_, ProxyServiceState>,
@@ -742,7 +776,7 @@ pub async fn get_preferred_account(
     }
 }
 
-/// 清除指定账号的限流记录
+/// 清除指定account的限流记录
 #[tauri::command]
 pub async fn clear_proxy_rate_limit(
     state: State<'_, ProxyServiceState>,
@@ -752,7 +786,7 @@ pub async fn clear_proxy_rate_limit(
     if let Some(instance) = instance_lock.as_ref() {
         Ok(instance.token_manager.clear_rate_limit(&account_id))
     } else {
-        Err("服务未运行".to_string())
+        Err("service未运行".to_string())
     }
 }
 
@@ -766,11 +800,19 @@ pub async fn clear_all_proxy_rate_limits(
         instance.token_manager.clear_all_rate_limits();
         Ok(())
     } else {
-        Err("服务未运行".to_string())
+        Err("service未运行".to_string())
     }
 }
 
-/// 触发所有代理的健康检查，并返回更新后的配置
+/// 清除限流记录简写别名 (clear_rate_limits)
+#[tauri::command]
+pub async fn clear_rate_limits(
+    state: State<'_, ProxyServiceState>,
+) -> Result<(), String> {
+    clear_all_proxy_rate_limits(state).await
+}
+
+/// 触发所有代理的健康check，并returnupdate后的config
 #[tauri::command]
 pub async fn check_proxy_health(
     state: State<'_, ProxyServiceState>,
@@ -786,11 +828,11 @@ pub async fn check_proxy_health(
         let config = pool_state.read().await;
         Ok(config.clone())
     } else {
-        Err("服务未运行".to_string())
+        Err("service未运行".to_string())
     }
 }
 
-/// 获取当前内存中的代理池状态
+/// Get: current内存中的代理池status
 #[tauri::command]
 pub async fn get_proxy_pool_config(
     state: State<'_, ProxyServiceState>,
@@ -800,7 +842,7 @@ pub async fn get_proxy_pool_config(
         let config = instance.axum_server.proxy_pool_state.read().await;
         Ok(config.clone())
     } else {
-        Err("服务未运行".to_string())
+        Err("service未运行".to_string())
     }
 }
 
@@ -847,7 +889,10 @@ pub async fn apply_antigravity_proxy(
     sync_shield_upstream: Option<bool>,
     state: State<'_, ProxyServiceState>,
 ) -> Result<String, String> {
-    let count = crate::modules::antigravity_network_patcher::apply_proxy_to_settings(&url)?;
+    let count = crate::modules::antigravity_network_patcher::apply_dual_target_proxy(
+        "http://127.0.0.1:8765",
+        Some("http://127.0.0.1:8766"),
+    )?;
     
     // در صورت تمایل کاربر، پروکسی را به عنوان upstream_proxy شیلد نیز تنظیم و ذخیره می‌کنیم
     if sync_shield_upstream.unwrap_or(true) {
@@ -967,5 +1012,348 @@ pub async fn connect_warp_proxy() -> Result<String, String> {
 #[tauri::command]
 pub async fn disconnect_warp_proxy() -> Result<String, String> {
     crate::modules::warp_manager::WARP_MANAGER.disconnect_warp().await
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiagnosticProbeResult {
+    pub success: bool,
+    pub status_code: u16,
+    pub latency_ms: u64,
+    pub content: String,
+    pub error: Option<String>,
+}
+
+/// 执行 API Proxy 诊断探测 (解决 WebView2 跨源/Loopback 隔离导致的 Failed to fetch)
+#[tauri::command]
+pub async fn proxy_execute_diagnostic_probe(
+    protocol: String,
+    model: Option<String>,
+    prompt: Option<String>,
+    state: State<'_, ProxyServiceState>,
+) -> Result<DiagnosticProbeResult, String> {
+    // 1. get运行中实例的端口 (Separated from any credential to prevent CodeQL TupleExpr taint)
+    let port: u16 = {
+        let instance_lock = state.instance.read().await;
+        if let Some(instance) = instance_lock.as_ref() {
+            instance.config.port
+        } else {
+            // If  instance 尚未启动，if is健康check允许尝试default端口，其它协议直接return未启动
+            if protocol != "health" {
+                return Ok(DiagnosticProbeResult {
+                    success: false,
+                    status_code: 0,
+                    latency_ms: 0,
+                    content: String::new(),
+                    error: Some("Proxy service is not running. Please start the gateway first.".to_string()),
+                });
+            }
+            if let Ok(app_cfg) = crate::modules::config::load_app_config() {
+                app_cfg.proxy.port
+            } else {
+                8045
+            }
+        }
+    };
+
+    let start_time = std::time::Instant::now();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+
+    if protocol == "health" {
+        let url = format!("http://127.0.0.1:{}/health", port);
+        match client.get(&url).send().await {
+            Ok(resp) => {
+                let latency_ms = start_time.elapsed().as_millis() as u64;
+                let status_code = resp.status().as_u16();
+                let is_ok = resp.status().is_success();
+                let text = resp.text().await.unwrap_or_default();
+                return Ok(DiagnosticProbeResult {
+                    success: is_ok,
+                    status_code,
+                    latency_ms,
+                    content: text,
+                    error: if is_ok { None } else { Some(format!("HTTP error {}", status_code)) },
+                });
+            }
+            Err(e) => {
+                let latency_ms = start_time.elapsed().as_millis() as u64;
+                return Ok(DiagnosticProbeResult {
+                    success: false,
+                    status_code: 0,
+                    latency_ms,
+                    content: String::new(),
+                    error: Some(format!("Health ping failed: {}", e)),
+                });
+            }
+        }
+    }
+
+    let auth_token: String = {
+        let instance_lock = state.instance.read().await;
+        if let Some(instance) = instance_lock.as_ref() {
+            instance.config.api_key.clone()
+        } else if let Ok(app_cfg) = crate::modules::config::load_app_config() {
+            app_cfg.proxy.api_key
+        } else {
+            String::new()
+        }
+    };
+
+    let model_str = model.unwrap_or_else(|| "gemini-3.8-flash".to_string());
+    let prompt_str = prompt.unwrap_or_else(|| "Ping! Please respond with: Antigravity Shield API Proxy is operational.".to_string());
+
+    let is_openai = protocol == "openai";
+    let url = if is_openai {
+        format!("http://127.0.0.1:{}/v1/chat/completions", port)
+    } else {
+        format!("http://127.0.0.1:{}/v1/messages", port)
+    };
+
+    let body = if is_openai {
+        serde_json::json!({
+            "model": model_str,
+            "messages": [
+                { "role": "user", "content": prompt_str }
+            ],
+            "max_tokens": 800,
+            "stream": false
+        })
+    } else {
+        serde_json::json!({
+            "model": model_str,
+            "messages": [
+                { "role": "user", "content": prompt_str }
+            ],
+            "max_tokens": 800
+        })
+    };
+
+    let mut req = client.post(&url).json(&body);
+    req = req.header("x-shield-probe", "true");
+    if is_openai {
+        if !auth_token.is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", auth_token));
+        }
+    } else {
+        req = req.header("anthropic-version", "2023-06-01");
+        if !auth_token.is_empty() {
+            req = req.header("x-api-key", &auth_token);
+        }
+    }
+
+    match req.send().await {
+        Ok(resp) => {
+            let latency_ms = start_time.elapsed().as_millis() as u64;
+            let status_code = resp.status().as_u16();
+            let is_success = resp.status().is_success();
+            let text = resp.text().await.unwrap_or_default();
+
+            if is_success {
+                let content = if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if is_openai {
+                        let choice = json.get("choices").and_then(|c| c.get(0));
+                        let msg = choice.and_then(|c0| c0.get("message"));
+
+                        // 1. Text content (string or array)
+                        let text_content = msg
+                            .and_then(|m| m.get("content"))
+                            .and_then(|ct| {
+                                if let Some(s) = ct.as_str() {
+                                    if !s.trim().is_empty() {
+                                        return Some(s.to_string());
+                                    }
+                                } else if let Some(arr) = ct.as_array() {
+                                    let mut joined = String::new();
+                                    for b in arr {
+                                        if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
+                                            joined.push_str(t);
+                                        }
+                                    }
+                                    if !joined.trim().is_empty() {
+                                        return Some(joined);
+                                    }
+                                }
+                                None
+                            });
+
+                        // 2. Reasoning / Thinking content
+                        let reasoning_content = msg
+                            .and_then(|m| {
+                                m.get("reasoning_content")
+                                    .or_else(|| m.get("reasoning"))
+                                    .or_else(|| m.get("thought"))
+                            })
+                            .and_then(|rc| rc.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.to_string());
+
+                        // 3. Tool Calls
+                        let tool_calls = msg
+                            .and_then(|m| m.get("tool_calls"))
+                            .and_then(|t| t.as_array())
+                            .filter(|t| !t.is_empty())
+                            .map(|tcs| {
+                                let mut out = String::from("🛠️ [Tool Calls Generated by Model]:\n");
+                                for (i, tc) in tcs.iter().enumerate() {
+                                    let fn_name = tc.get("function").and_then(|f| f.get("name")).and_then(|n| n.as_str()).unwrap_or("unknown");
+                                    let fn_args = tc.get("function").and_then(|f| f.get("arguments")).and_then(|a| a.as_str()).unwrap_or("{}");
+                                    out.push_str(&format!("  {}. {}({})\n", i + 1, fn_name, fn_args));
+                                }
+                                out
+                            });
+
+                        if let Some(txt) = text_content {
+                            if let Some(rc) = reasoning_content {
+                                format!("💭 [Thinking Process]:\n{}\n\n📝 [Response]:\n{}", rc, txt)
+                            } else {
+                                txt
+                            }
+                        } else if let Some(tools) = tool_calls {
+                            if let Some(rc) = reasoning_content {
+                                format!("💭 [Thinking Process]:\n{}\n\n{}", rc, tools)
+                            } else {
+                                tools
+                            }
+                        } else if let Some(rc) = reasoning_content {
+                            format!("💭 [Thinking Process]:\n{}", rc)
+                        } else {
+                            serde_json::to_string_pretty(&json).unwrap_or_else(|_| text.clone())
+                        }
+                    } else {
+                        // Claude protocol: /v1/messages
+                        let content_arr = json.get("content").and_then(|c| c.as_array());
+                        let mut text_parts = Vec::new();
+                        let mut thinking_parts = Vec::new();
+                        let mut tool_parts = Vec::new();
+
+                        if let Some(arr) = content_arr {
+                            for block in arr {
+                                let b_type = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                                if b_type == "text" {
+                                    if let Some(t) = block.get("text").and_then(|v| v.as_str()) {
+                                        if !t.trim().is_empty() {
+                                            text_parts.push(t.to_string());
+                                        }
+                                    }
+                                } else if b_type == "thinking" {
+                                    if let Some(th) = block.get("thinking").and_then(|v| v.as_str()) {
+                                        if !th.trim().is_empty() {
+                                            thinking_parts.push(th.to_string());
+                                        }
+                                    }
+                                } else if b_type == "tool_use" {
+                                    let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("unknown");
+                                    let input = block.get("input").map(|v| v.to_string()).unwrap_or_else(|| "{}".to_string());
+                                    tool_parts.push(format!("{}({})", name, input));
+                                }
+                            }
+                        }
+
+                        let txt = text_parts.join("\n");
+                        let th = thinking_parts.join("\n");
+
+                        if !txt.is_empty() {
+                            if !th.is_empty() {
+                                format!("💭 [Thinking Process]:\n{}\n\n📝 [Response]:\n{}", th, txt)
+                            } else {
+                                txt
+                            }
+                        } else if !tool_parts.is_empty() {
+                            let tools_str = format!("🛠️ [Tool Calls Generated by Model]:\n  {}", tool_parts.join("\n  "));
+                            if !th.is_empty() {
+                                format!("💭 [Thinking Process]:\n{}\n\n{}", th, tools_str)
+                            } else {
+                                tools_str
+                            }
+                        } else if !th.is_empty() {
+                            format!("💭 [Thinking Process]:\n{}", th)
+                        } else {
+                            serde_json::to_string_pretty(&json).unwrap_or_else(|_| text.clone())
+                        }
+                    }
+                } else {
+                    text
+                };
+
+                Ok(DiagnosticProbeResult {
+                    success: true,
+                    status_code,
+                    latency_ms,
+                    content,
+                    error: None,
+                })
+            } else {
+                let mut err_msg = if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                    json.get("error")
+                        .and_then(|e| {
+                            if let Some(s) = e.as_str() {
+                                Some(s.to_string())
+                            } else {
+                                e.get("message").and_then(|m| m.as_str()).map(|s| s.to_string())
+                            }
+                        })
+                        .unwrap_or_else(|| format!("HTTP error {}: {}", status_code, text))
+                } else {
+                    format!("HTTP error {}: {}", status_code, text)
+                };
+
+                if status_code == 429 || err_msg.to_lowercase().contains("resource_exhausted") || err_msg.to_lowercase().contains("quota") {
+                    err_msg = format!("{} (Account quota exhausted or model tier entitlement not active on upstream account)", err_msg);
+                }
+
+                Ok(DiagnosticProbeResult {
+                    success: false,
+                    status_code,
+                    latency_ms,
+                    content: text,
+                    error: Some(err_msg),
+                })
+            }
+        }
+        Err(e) => {
+            let latency_ms = start_time.elapsed().as_millis() as u64;
+            Ok(DiagnosticProbeResult {
+                success: false,
+                status_code: 0,
+                latency_ms,
+                content: String::new(),
+                error: Some(format!("Diagnostic probe failed: {}", e)),
+            })
+        }
+    }
+}
+
+/// Get: current IDE Argon Override config
+#[tauri::command]
+pub async fn get_argon_override() -> Result<crate::proxy::config::IdeArgonOverrideConfig, String> {
+    Ok(crate::proxy::config::get_argon_override_config())
+}
+
+/// Update:  IDE Argon Override config并持久化
+#[tauri::command]
+pub async fn set_argon_override(
+    enabled: bool,
+    tier: String,
+) -> Result<crate::proxy::config::IdeArgonOverrideConfig, String> {
+    let tier = match tier.to_lowercase().as_str() {
+        "low" => "low".to_string(),
+        "medium" => "medium".to_string(),
+        _ => "high".to_string(),
+    };
+    let new_cfg = crate::proxy::config::IdeArgonOverrideConfig {
+        enabled,
+        tier,
+    };
+    crate::proxy::config::update_argon_override_config(new_cfg.clone());
+
+    if let Ok(mut app_cfg) = crate::modules::config::load_app_config() {
+        app_cfg.proxy.ide_argon_override = new_cfg.clone();
+        let _ = crate::modules::config::save_app_config(&app_cfg);
+    }
+
+    Ok(new_cfg)
 }
 

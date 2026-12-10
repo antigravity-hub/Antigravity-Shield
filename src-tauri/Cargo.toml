@@ -1,10 +1,11 @@
 [package]
 name = "antigravity-shield"
-version = "5.18.1"
+version = "6.7.1-beta.7"
 description = "Antigravity Shield - Hardened AI Account Manager & Proxy Gateway"
 authors = ["DoctorGuidance"]
 license = "CC-BY-NC-SA-4.0"
 edition = "2021"
+default-run = "antigravity-shield"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -69,7 +70,7 @@ libc = "0.2"
 tracing-appender = "0.2.4"
 tracing-log = "0.2.0"
 tauri-plugin-autostart = "2.5.1"
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2"
 sha2 = "0.10"
 toml = "0.8"

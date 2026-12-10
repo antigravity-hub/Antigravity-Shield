@@ -1,10 +1,16 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { request as invoke } from '../utils/request';
 import { useTranslation } from 'react-i18next';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
-import { Clock, Calendar, CalendarDays, Users, Zap, TrendingUp, RefreshCw, Cpu, History, CheckCircle2, CalendarRange, Filter, Info, Compass, ShieldCheck } from 'lucide-react';
+import { Clock, Calendar, CalendarDays, Users, Zap, TrendingUp, RefreshCw, Cpu, History, CheckCircle2, CalendarRange, Filter, Compass, ShieldCheck } from 'lucide-react';
 import { TokenHeatmap, DailyTokenActivity } from '../components/stats/TokenHeatmap';
 import { CONTAINER_MAX_WIDTH } from '../constants/layout';
+import { useConfigStore } from '../stores/useConfigStore';
+import { getAccentColor } from '../constants/accents';
 
 interface TokenStatsAggregated {
     period: string;
@@ -77,18 +83,12 @@ type TimeRange = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'
 type ViewMode = 'model' | 'account';
 type SourceFilter = 'all' | 'Antigravity IDE' | 'Antigravity Platform' | 'Antigravity CLI';
 
-const MODEL_COLORS = [
-    '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981',
-    '#06b6d4', '#6366f1', '#f43f5e', '#84cc16', '#a855f7',
-    '#14b8a6', '#f97316', '#64748b', '#0ea5e9', '#d946ef'
-];
 
-const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#06b6d4', '#6366f1', '#f43f5e'];
-
-const formatNumber = (num: number): string => {
-    if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
-    if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-    return num.toString();
+const formatNumber = (num: number | undefined | null): string => {
+    const val = Number(num) || 0;
+    if (val >= 1000000) return `${(val / 1000000).toFixed(1)}M`;
+    if (val >= 1000) return `${(val / 1000).toFixed(1)}K`;
+    return val.toString();
 };
 
 const shortenModelName = (model: string): string => {
@@ -133,6 +133,35 @@ const TokenStats: React.FC = () => {
     const [heatmapData, setHeatmapData] = useState<DailyTokenActivity[]>([]);
     const [selectedHeatmapDate, setSelectedHeatmapDate] = useState<string | null>(null);
     const [horizonMetrics, setHorizonMetrics] = useState<TokenHorizonMetrics | null>(null);
+
+    const { config } = useConfigStore();
+    const currentAccent = React.useMemo(() => getAccentColor(config?.accent_color), [config?.accent_color]);
+
+    const dynamicModelColors = React.useMemo(() => [
+        currentAccent.secondaryHex,
+        '#8b5cf6',
+        currentAccent.hex,
+        '#ec4899',
+        '#f59e0b',
+        '#6366f1',
+        '#f43f5e',
+        '#84cc16',
+        '#a855f7',
+        '#14b8a6',
+        '#f97316',
+        '#64748b',
+        '#d946ef',
+    ], [currentAccent]);
+
+    const dynamicColors = React.useMemo(() => [
+        currentAccent.secondaryHex,
+        currentAccent.hex,
+        '#8b5cf6',
+        '#ec4899',
+        '#f59e0b',
+        '#6366f1',
+        '#f43f5e',
+    ], [currentAccent]);
 
     // Refs to avoid stale closures in event listeners
     const timeRangeRef = useRef<TimeRange>(timeRange);
@@ -228,19 +257,19 @@ const TokenStats: React.FC = () => {
 
                     if (currentCustomStart || currentCustomEnd) {
                         data = data.filter((d) => {
-                            const p = d.period.slice(0, 10);
+                            const p = (d?.period || '').slice(0, 10);
                             if (currentCustomStart && p < currentCustomStart) return false;
                             if (currentCustomEnd && p > currentCustomEnd) return false;
                             return true;
                         });
                         modelTrend = modelTrend.filter((d) => {
-                            const p = d.period.slice(0, 10);
+                            const p = (d?.period || '').slice(0, 10);
                             if (currentCustomStart && p < currentCustomStart) return false;
                             if (currentCustomEnd && p > currentCustomEnd) return false;
                             return true;
                         });
                         accountTrend = accountTrend.filter((d) => {
-                            const p = d.period.slice(0, 10);
+                            const p = (d?.period || '').slice(0, 10);
                             if (currentCustomStart && p < currentCustomStart) return false;
                             if (currentCustomEnd && p > currentCustomEnd) return false;
                             return true;
@@ -372,7 +401,7 @@ const TokenStats: React.FC = () => {
         name: account.account_email.split('@')[0] + '...',
         value: account.total_tokens,
         fullEmail: account.account_email,
-        color: COLORS[index % COLORS.length]
+        color: dynamicColors[index % dynamicColors.length]
     }));
 
     const trendChartContainerRef = useRef<HTMLDivElement>(null);
@@ -464,10 +493,10 @@ const TokenStats: React.FC = () => {
         if (!active || !payload || !payload.length) return null;
         const row = payload[0]?.payload || {};
         const items = [
-            { label: t('token_stats.total', '合计'), value: row.total_tokens || 0, color: '#111827' },
-            { label: t('token_stats.input', '输入'), value: row.total_input_tokens || 0, color: '#3b82f6' },
-            { label: t('token_stats.cached_token', '缓存命中'), value: row.total_cached_tokens || 0, color: '#93c5fd' },
-            { label: t('token_stats.output', '输出'), value: row.total_output_tokens || 0, color: '#8b5cf6' },
+            { label: t('token_stats.total', 'Total'), value: row.total_tokens || 0, color: '#111827' },
+            { label: t('token_stats.input', 'Input'), value: row.total_input_tokens || 0, color: currentAccent.secondaryHex },
+            { label: t('token_stats.cached_token', 'Cached Tokens'), value: row.total_cached_tokens || 0, color: currentAccent.hex },
+            { label: t('token_stats.output', 'Output'), value: row.total_output_tokens || 0, color: '#8b5cf6' },
         ];
         return (
             <div className="bg-white/95 dark:bg-gray-800/95 backdrop-blur-sm p-2.5 rounded-xl shadow-xl border border-gray-100 dark:border-gray-700 text-xs z-[100] pointer-events-none min-w-[170px]">
@@ -488,7 +517,7 @@ const TokenStats: React.FC = () => {
                     ))}
                     <div className="flex items-center justify-between gap-4 pt-1 border-t border-gray-100 dark:border-gray-700">
                         <span className="text-gray-500 dark:text-gray-400">
-                            {t('token_stats.requests', '请求数')}:
+                            {t('token_stats.requests', 'Requests')}:
                         </span>
                         <span className="font-mono font-medium text-gray-700 dark:text-gray-200">
                             {(row.request_count || 0).toLocaleString()}
@@ -518,6 +547,36 @@ const TokenStats: React.FC = () => {
         );
     };
 
+    const getActivePeriodLabel = (): string => {
+        if (selectedHeatmapDate) {
+            return `${t('token_stats.period_selected_day', 'Filtered Day')}: ${selectedHeatmapDate}`;
+        }
+        if (timeRange === 'custom') {
+            if (customStartDate && customEndDate) {
+                return customStartDate === customEndDate 
+                    ? `${t('token_stats.period_selected_day', 'Filtered Day')}: ${customStartDate}`
+                    : `${customStartDate} → ${customEndDate}`;
+            }
+            if (customStartDate) return `≥ ${customStartDate}`;
+            if (customEndDate) return `≤ ${customEndDate}`;
+            return t('token_stats.custom_range', 'Custom Range');
+        }
+        switch (timeRange) {
+            case 'hourly':
+                return t('token_stats.period_hourly', 'Past 1 Hour');
+            case 'daily':
+                return t('token_stats.period_daily', 'Past 24 Hours');
+            case 'weekly':
+                return t('token_stats.period_weekly', 'Past 7 Days');
+            case 'monthly':
+                return t('token_stats.period_monthly', 'Past 30 Days');
+            case 'yearly':
+                return t('token_stats.period_yearly', 'Past 1 Year');
+            default:
+                return t('token_stats.period_daily', 'Past 24 Hours');
+        }
+    };
+
     return (
         <div className="h-full w-full overflow-y-auto">
             <div className={`p-5 space-y-4 ${CONTAINER_MAX_WIDTH}`}>
@@ -525,10 +584,17 @@ const TokenStats: React.FC = () => {
                     <div className="flex items-center gap-3 flex-wrap">
                         <h1 className="text-2xl font-bold text-gray-800 dark:text-white flex items-center gap-2">
                             <Zap className="w-6 h-6 text-blue-500" />
-                            {t('token_stats.title', 'Token 消费统计')}
+                            {t('token_stats.title', 'Token Consumption Statistics')}
                         </h1>
-                        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <div 
+                            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
+                            style={{
+                                backgroundColor: 'var(--color-badge-bg)',
+                                color: 'var(--color-badge-text)',
+                                border: '1px solid var(--color-badge-border)',
+                            }}
+                        >
+                            <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: 'var(--color-accent)' }}></span>
                             <span>{t('token_stats.live_sync', 'Live IDE / CLI Sync')}</span>
                         </div>
                     </div>
@@ -729,32 +795,32 @@ const TokenStats: React.FC = () => {
                                 </div>
                                 <div>
                                     <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                                        {t('token_stats.horizon_title', 'افق مصرف و واقعیت سقف توکن (Token Horizon & Reality Benchmark)')}
+                                        {t('token_stats.horizon_title', 'Token Horizon')}
                                         <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
                                             {t('token_stats.reality_verified', 'Verified Real Data')}
                                         </span>
                                     </h2>
                                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                                        {t('token_stats.horizon_desc', 'آمار واقعی پنجره ۵ ساعته، مصرف هفتگی و تصحیح باورهای نادرست درباره سقف مصرف توکن')}
+                                        {t('token_stats.horizon_desc', 'Real rolling 5-hour and 7-day usage metrics grounded in actual engineering limits')}
                                     </p>
                                 </div>
                             </div>
                             <div className="flex items-center gap-2 self-start sm:self-auto">
                                 <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 bg-white/80 dark:bg-gray-800/80 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-gray-700">
                                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                                    <span>{t('token_stats.db_grounded', 'داده مستقیم SQLite')}</span>
+                                    <span>{t('token_stats.db_grounded', 'SQLite Direct Data')}</span>
                                 </span>
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {/* Card 1: 5-Hour Rolling Window */}
                             <div className="bg-white/90 dark:bg-gray-800/90 rounded-xl p-4 border border-blue-100 dark:border-blue-900/30 shadow-sm relative overflow-hidden group">
                                 <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-bl-full pointer-events-none transition-transform group-hover:scale-110" />
                                 <div className="flex items-center justify-between mb-2">
                                     <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
                                         <Clock className="w-3.5 h-3.5" />
-                                        {t('token_stats.window_5h_title', 'پنجره ۵ ساعته جاری (Rolling 5h)')}
+                                        {t('token_stats.window_5h_title', 'Current 5h Rolling Window')}
                                     </span>
                                     <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
                                         horizonMetrics.last_5h_tokens > (horizonMetrics.avg_5h_tokens * 1.4)
@@ -762,19 +828,19 @@ const TokenStats: React.FC = () => {
                                             : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
                                     }`}>
                                         {horizonMetrics.last_5h_tokens > (horizonMetrics.avg_5h_tokens * 1.4)
-                                            ? t('token_stats.heavy_burst', '🔥 ترافیک برست ایجنت‌ها')
-                                            : t('token_stats.steady_burn', '⚡ ریتم مصرف پایدار')}
+                                            ? t('token_stats.heavy_burst', '🔥 Heavy Agent Burst')
+                                            : t('token_stats.steady_burn', '⚡ Steady Burn Rate')}
                                     </span>
                                 </div>
                                 <div className="text-2xl font-black text-gray-900 dark:text-white mb-1">
                                     {formatNumber(horizonMetrics.last_5h_tokens)}
                                     <span className="text-xs font-normal text-gray-500 dark:text-gray-400 ml-1">
-                                        {t('token_stats.tokens', 'توکن')}
+                                        {t('token_stats.tokens', 'Tokens')}
                                     </span>
                                 </div>
                                 <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 pt-2 border-t border-gray-100 dark:border-gray-700/60">
-                                    <span>{horizonMetrics.last_5h_requests.toLocaleString()} {t('token_stats.requests', 'درخواست')}</span>
-                                    <span>{t('token_stats.avg_5h', 'میانگین ۵س:')} <strong>{formatNumber(horizonMetrics.avg_5h_tokens)}</strong></span>
+                                    <span>{horizonMetrics.last_5h_requests.toLocaleString()} {t('token_stats.requests', 'Requests')}</span>
+                                    <span>{t('token_stats.avg_5h', '5h Avg:')} <strong>{formatNumber(horizonMetrics.avg_5h_tokens)}</strong></span>
                                 </div>
                             </div>
 
@@ -784,35 +850,21 @@ const TokenStats: React.FC = () => {
                                 <div className="flex items-center justify-between mb-2">
                                     <span className="text-xs font-semibold text-purple-600 dark:text-purple-400 flex items-center gap-1.5">
                                         <CalendarDays className="w-3.5 h-3.5" />
-                                        {t('token_stats.window_7d_title', 'کل مصرف هفتگی (۷ روز گذشته)')}
+                                        {t('token_stats.window_7d_title', 'Weekly Total (Last 7 Days)')}
                                     </span>
                                     <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
-                                        {formatNumber(horizonMetrics.daily_avg_tokens)} / {t('token_stats.day', 'روز')}
+                                        {formatNumber(horizonMetrics.daily_avg_tokens)} / {t('token_stats.day', 'Day')}
                                     </span>
                                 </div>
                                 <div className="text-2xl font-black text-gray-900 dark:text-white mb-1">
                                     {formatNumber(horizonMetrics.last_7d_tokens)}
                                     <span className="text-xs font-normal text-gray-500 dark:text-gray-400 ml-1">
-                                        {t('token_stats.tokens', 'توکن')}
+                                        {t('token_stats.tokens', 'Tokens')}
                                     </span>
                                 </div>
                                 <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 pt-2 border-t border-gray-100 dark:border-gray-700/60">
-                                    <span>{horizonMetrics.last_7d_requests.toLocaleString()} {t('token_stats.requests', 'درخواست')}</span>
-                                    <span>{t('token_stats.hourly_rate', 'نرخ ساعتی:')} <strong>{formatNumber(horizonMetrics.hourly_burn_rate)}</strong>/h</span>
-                                </div>
-                            </div>
-
-                            {/* Card 3: Reality Benchmark & Myth Buster */}
-                            <div className="bg-gradient-to-br from-amber-50/80 to-white dark:from-amber-950/20 dark:to-gray-800/90 rounded-xl p-4 border border-amber-200/70 dark:border-amber-900/40 shadow-sm">
-                                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-400 mb-1.5">
-                                    <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                                    <span>{t('token_stats.reality_check_title', 'واقعیت مهندسی سقف مصرف توکن')}</span>
-                                </div>
-                                <p className="text-[11px] text-gray-600 dark:text-gray-300 leading-relaxed">
-                                    {t('token_stats.reality_check_desc', 'باور رایج این است که یک کاربر می‌تواند روزانه صدها میلیون توکن مصرف کند؛ اما در واقعیت به دلیل محدودیت‌های نرخ برست (TPM)، تأخیر شبکه و زمان استدلال مدل‌ها، حتی در سنگین‌ترین پروژه‌های چند ایجنتی، مصرف واقعی در هر ۵ ساعت حدود ۳۰۰K تا ۸۰۰K و روزانه حدود ۲.۵M تا ۵M توکن است.')}
-                                </p>
-                                <div className="mt-2 text-[10px] text-amber-800 dark:text-amber-300/90 font-medium bg-amber-100/60 dark:bg-amber-900/30 px-2 py-1 rounded-md">
-                                    💡 {t('token_stats.reality_conclusion', 'سهمیه ۵ ساعته بر همین اساس تنظیم شده و سوییچ پیشگیرانه مانع از توقف کدنویسی در برست‌های سنگین می‌شود.')}
+                                    <span>{horizonMetrics.last_7d_requests.toLocaleString()} {t('token_stats.requests', 'Requests')}</span>
+                                    <span>{t('token_stats.hourly_rate', 'Hourly Rate:')} <strong>{formatNumber(horizonMetrics.hourly_burn_rate)}</strong>/h</span>
                                 </div>
                             </div>
                         </div>
@@ -820,24 +872,37 @@ const TokenStats: React.FC = () => {
                 )}
 
                 {summary && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-                        <div className="bg-gradient-to-br from-white to-gray-50 dark:from-gray-800 dark:to-gray-800/50 rounded-xl p-4 shadow-sm border border-gray-200 dark:border-gray-700 hover:shadow-md transition-shadow">
-                            <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400 text-sm mb-2">
-                                <div className="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-700">
-                                    <Zap className="w-4 h-4 text-gray-600 dark:text-gray-300" />
-                                </div>
-                                {t('token_stats.total_tokens', '总 Token')}
-                            </div>
-                            <div className="text-2xl font-bold text-gray-800 dark:text-white">
-                                {formatNumber(summary.total_tokens)}
-                            </div>
+                    <div className="space-y-2.5">
+                        <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 px-1">
+                            <span className="flex items-center gap-1.5 font-medium">
+                                <CalendarDays className="w-3.5 h-3.5 text-blue-500" />
+                                <span>{t('token_stats.active_range_summary', 'Aggregated Metrics For')}:</span>
+                                <span className="text-blue-600 dark:text-blue-400 font-semibold bg-blue-50 dark:bg-blue-900/40 px-2 py-0.5 rounded-md">
+                                    {getActivePeriodLabel()}
+                                </span>
+                            </span>
                         </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+                            <div className="bg-gradient-to-br from-white to-gray-50 dark:from-gray-800 dark:to-gray-800/50 rounded-xl p-4 shadow-sm border border-gray-200 dark:border-gray-700 hover:shadow-md transition-shadow">
+                                <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400 text-sm mb-2">
+                                    <div className="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-700">
+                                        <Zap className="w-4 h-4 text-gray-600 dark:text-gray-300" />
+                                    </div>
+                                    {t('token_stats.total_tokens', 'Total Tokens')}
+                                </div>
+                                <div className="text-2xl font-bold text-gray-800 dark:text-white">
+                                    {formatNumber(summary.total_tokens)}
+                                </div>
+                                <div className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                                    {t('token_stats.active_period', 'Period')}: <span className="font-semibold text-blue-600 dark:text-blue-400">{getActivePeriodLabel()}</span>
+                                </div>
+                            </div>
                         <div className="bg-gradient-to-br from-blue-50/50 to-white dark:from-blue-900/10 dark:to-gray-800 rounded-xl p-4 shadow-sm border border-blue-100 dark:border-blue-900/30 hover:shadow-md transition-shadow">
                             <div className="flex items-center gap-2 text-blue-600/80 dark:text-blue-400/80 text-sm mb-2">
                                 <div className="p-1.5 rounded-lg bg-blue-100/50 dark:bg-blue-900/30">
                                     <TrendingUp className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                                 </div>
-                                {t('token_stats.input_tokens', '输入 Token')}
+                                {t('token_stats.input_tokens', 'Input Tokens')}
                             </div>
                             <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">
                                 {formatNumber(summary.total_input_tokens)}
@@ -848,7 +913,7 @@ const TokenStats: React.FC = () => {
                                 <div className="p-1.5 rounded-lg bg-purple-100/50 dark:bg-purple-900/30">
                                     <TrendingUp className="w-4 h-4 rotate-180 text-purple-600 dark:text-purple-400" />
                                 </div>
-                                {t('token_stats.output_tokens', '输出 Token')}
+                                {t('token_stats.output_tokens', 'Output Tokens')}
                             </div>
                             <div className="text-2xl font-bold text-purple-600 dark:text-purple-400">
                                 {formatNumber(summary.total_output_tokens)}
@@ -859,7 +924,7 @@ const TokenStats: React.FC = () => {
                                 <div className="p-1.5 rounded-lg bg-sky-100/50 dark:bg-sky-900/30">
                                     <Zap className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                                 </div>
-                                {t('token_stats.cached_token', '缓存命中')}
+                                {t('token_stats.cached_token', 'Cached Tokens')}
                             </div>
                             <div className="text-2xl font-bold text-sky-600 dark:text-sky-400">
                                 {formatNumber(summary.total_cached_tokens)}
@@ -870,7 +935,7 @@ const TokenStats: React.FC = () => {
                                 <div className="p-1.5 rounded-lg bg-green-100/50 dark:bg-green-900/30">
                                     <Users className="w-4 h-4 text-green-600 dark:text-green-400" />
                                 </div>
-                                {t('token_stats.accounts_used', '活跃账号')}
+                                {t('token_stats.accounts_used', 'Active Accounts')}
                             </div>
                             <div className="text-2xl font-bold text-green-600 dark:text-green-400">
                                 {summary.unique_accounts}
@@ -881,14 +946,15 @@ const TokenStats: React.FC = () => {
                                 <div className="p-1.5 rounded-lg bg-orange-100/50 dark:bg-orange-900/30">
                                     <Cpu className="w-4 h-4 text-orange-600 dark:text-orange-400" />
                                 </div>
-                                {t('token_stats.models_used', '使用模型')}
+                                {t('token_stats.models_used', 'Models Used')}
                             </div>
                             <div className="text-2xl font-bold text-orange-600 dark:text-orange-400">
                                 {modelData.length}
                             </div>
                         </div>
                     </div>
-                )}
+                </div>
+            )}
 
                 <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
                     <div className="flex items-center justify-between mb-4">
@@ -899,8 +965,8 @@ const TokenStats: React.FC = () => {
                                 <Users className="w-5 h-5 text-green-500" />
                             )}
                             {viewMode === 'model'
-                                ? t('token_stats.model_trend', '分模型使用趋势')
-                                : t('token_stats.account_trend', '分账号使用趋势')
+                                ? t('token_stats.model_trend', 'Model Usage Trend')
+                                : t('token_stats.account_trend', 'Account Usage Trend')
                             }
                         </h2>
                         <div className="flex bg-gray-100/80 dark:bg-gray-700/50 rounded-lg p-1">
@@ -911,7 +977,7 @@ const TokenStats: React.FC = () => {
                                     : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
                                     }`}
                             >
-                                {t('token_stats.by_model', '按模型')}
+                                {t('token_stats.by_model', 'By Model')}
                             </button>
                             <button
                                 onClick={() => setViewMode('account')}
@@ -920,7 +986,7 @@ const TokenStats: React.FC = () => {
                                     : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
                                     }`}
                             >
-                                {t('token_stats.by_account_view', '按账号')}
+                                {t('token_stats.by_account_view', 'By Account')}
                             </button>
                         </div>
                     </div>
@@ -977,8 +1043,8 @@ const TokenStats: React.FC = () => {
                                             type="monotone"
                                             dataKey={item}
                                             stackId="1"
-                                            stroke={viewMode === 'model' ? MODEL_COLORS[index % MODEL_COLORS.length] : COLORS[index % COLORS.length]}
-                                            fill={viewMode === 'model' ? MODEL_COLORS[index % MODEL_COLORS.length] : COLORS[index % COLORS.length]}
+                                            stroke={viewMode === 'model' ? dynamicModelColors[index % dynamicModelColors.length] : dynamicColors[index % dynamicColors.length]}
+                                            fill={viewMode === 'model' ? dynamicModelColors[index % dynamicModelColors.length] : dynamicColors[index % dynamicColors.length]}
                                             fillOpacity={0.6}
                                         />
                                     ))}
@@ -986,7 +1052,7 @@ const TokenStats: React.FC = () => {
                             </ResponsiveContainer>
                         ) : (
                             <div className="h-full flex items-center justify-center text-gray-400">
-                                {loading ? t('common.loading', '加载中...') : t('token_stats.no_data', '暂无数据')}
+                                {loading ? t('common.loading', 'Loading...') : t('token_stats.no_data', 'No data available')}
                             </div>
                         )}
                     </div>
@@ -995,7 +1061,7 @@ const TokenStats: React.FC = () => {
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     <div className="lg:col-span-2 bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700 flex flex-col">
                         <h2 className="text-lg font-semibold text-gray-800 dark:text-white mb-4">
-                            {t('token_stats.usage_trend', 'Token 使用趋势')}
+                            {t('token_stats.usage_trend', 'Token Usage Trend')}
                         </h2>
                         <div className="flex-1 min-h-[16rem]">
                             {chartData.length > 0 ? (
@@ -1029,14 +1095,14 @@ const TokenStats: React.FC = () => {
                                             allowEscapeViewBox={{ x: true, y: true }}
                                             wrapperStyle={{ zIndex: 100 }}
                                         />
-                                        <Bar dataKey="total_cached_tokens" name={t('token_stats.cached_token', '缓存命中')} stackId="input" fill="#93c5fd" radius={[0, 0, 4, 4]} maxBarSize={50} />
-                                        <Bar dataKey="uncached_input_tokens" name={t('token_stats.input', '输入')} stackId="input" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={50} />
-                                        <Bar dataKey="total_output_tokens" name={t('token_stats.output', '输出')} fill="#8b5cf6" radius={[4, 4, 0, 0]} maxBarSize={50} />
+                                        <Bar dataKey="total_cached_tokens" name={t('token_stats.cached_token', 'Cached Tokens')} stackId="input" fill={currentAccent.hex} radius={[0, 0, 4, 4]} maxBarSize={50} />
+                                        <Bar dataKey="uncached_input_tokens" name={t('token_stats.input', 'Input')} stackId="input" fill={currentAccent.secondaryHex} radius={[4, 4, 0, 0]} maxBarSize={50} />
+                                        <Bar dataKey="total_output_tokens" name={t('token_stats.output', 'Output')} fill="#8b5cf6" radius={[4, 4, 0, 0]} maxBarSize={50} />
                                     </BarChart>
                                 </ResponsiveContainer>
                             ) : (
                                 <div className="h-full flex items-center justify-center text-gray-400">
-                                    {loading ? t('common.loading', '加载中...') : t('token_stats.no_data', '暂无数据')}
+                                    {loading ? t('common.loading', 'Loading...') : t('token_stats.no_data', 'No data available')}
                                 </div>
                             )}
                         </div>
@@ -1044,7 +1110,7 @@ const TokenStats: React.FC = () => {
 
                     <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
                         <h2 className="text-lg font-semibold text-gray-800 dark:text-white mb-4">
-                            {t('token_stats.by_account', '分账号统计')}
+                            {t('token_stats.by_account', 'Account Statistics')}
                         </h2>
                         <div className="h-48" ref={pieChartContainerRef}>
                             {pieData.length > 0 ? (
@@ -1076,7 +1142,7 @@ const TokenStats: React.FC = () => {
                                 </ResponsiveContainer>
                             ) : (
                                 <div className="h-full flex items-center justify-center text-gray-400">
-                                    {loading ? t('common.loading', '加载中...') : t('token_stats.no_data', '暂无数据')}
+                                    {loading ? t('common.loading', 'Loading...') : t('token_stats.no_data', 'No data available')}
                                 </div>
                             )}
                         </div>
@@ -1086,7 +1152,7 @@ const TokenStats: React.FC = () => {
                                     <div className="flex items-center gap-2">
                                         <div
                                             className="w-3 h-3 rounded-full"
-                                            style={{ backgroundColor: COLORS[index % COLORS.length] }}
+                                            style={{ backgroundColor: dynamicColors[index % dynamicColors.length] }}
                                         />
                                         <span className="text-gray-600 dark:text-gray-300 truncate max-w-[120px]">
                                             {account.account_email.split('@')[0]}
@@ -1107,32 +1173,32 @@ const TokenStats: React.FC = () => {
                         <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
                             <h2 className="text-lg font-semibold text-gray-800 dark:text-white mb-4 flex items-center gap-2">
                                 <Cpu className="w-5 h-5 text-blue-500" />
-                                {t('token_stats.model_details', '分模型详细统计')}
+                                {t('token_stats.model_details', 'Model Detailed Statistics')}
                             </h2>
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
                                     <thead>
                                         <tr className="border-b border-gray-200 dark:border-gray-700">
                                             <th className="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.model', '模型')}
+                                                {t('token_stats.model', 'Model')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.requests', '请求数')}
+                                                {t('token_stats.requests', 'Requests')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.input', '输入')}
+                                                {t('token_stats.input', 'Input')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.output', '输出')}
+                                                {t('token_stats.output', 'Output')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.cached_token', '缓存命中')}
+                                                {t('token_stats.cached_token', 'Cached Tokens')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.total', '合计')}
+                                                {t('token_stats.total', 'Total')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.percentage', '占比')}
+                                                {t('token_stats.percentage', 'Percentage')}
                                             </th>
                                         </tr>
                                     </thead>
@@ -1148,7 +1214,7 @@ const TokenStats: React.FC = () => {
                                                         <div className="flex items-center gap-2">
                                                             <div
                                                                 className="w-3 h-3 rounded-full"
-                                                                style={{ backgroundColor: MODEL_COLORS[index % MODEL_COLORS.length] }}
+                                                                style={{ backgroundColor: dynamicModelColors[index % dynamicModelColors.length] }}
                                                             />
                                                             <span className="text-gray-800 dark:text-white font-medium">
                                                                 {model.model}
@@ -1177,7 +1243,7 @@ const TokenStats: React.FC = () => {
                                                                     className="h-2 rounded-full"
                                                                     style={{
                                                                         width: `${percentage}%`,
-                                                                        backgroundColor: MODEL_COLORS[index % MODEL_COLORS.length]
+                                                                        backgroundColor: dynamicModelColors[index % dynamicModelColors.length]
                                                                     }}
                                                                 />
                                                             </div>
@@ -1202,29 +1268,29 @@ const TokenStats: React.FC = () => {
                     accountData.length > 0 && viewMode === 'account' && (
                         <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
                             <h2 className="text-lg font-semibold text-gray-800 dark:text-white mb-4">
-                                {t('token_stats.account_details', '账号详细统计')}
+                                {t('token_stats.account_details', 'Account Detailed Statistics')}
                             </h2>
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
                                     <thead>
                                         <tr className="border-b border-gray-200 dark:border-gray-700">
                                             <th className="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.account', '账号')}
+                                                {t('token_stats.account', 'Account')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.requests', '请求数')}
+                                                {t('token_stats.requests', 'Requests')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.input', '输入')}
+                                                {t('token_stats.input', 'Input')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.output', '输出')}
+                                                {t('token_stats.output', 'Output')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.cached_token', '缓存命中')}
+                                                {t('token_stats.cached_token', 'Cached Tokens')}
                                             </th>
                                             <th className="text-right py-3 px-4 font-medium text-gray-500 dark:text-gray-400">
-                                                {t('token_stats.total', '合计')}
+                                                {t('token_stats.total', 'Total')}
                                             </th>
                                         </tr>
                                     </thead>

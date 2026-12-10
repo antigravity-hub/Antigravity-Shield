@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use serde_json;
 use std::fs;
 
@@ -79,6 +82,46 @@ pub fn load_app_config() -> Result<AppConfig, String> {
             modified = true;
         }
 
+        // Migrate legacy scheduling config (e.g. mode="round_robin", extra obsolete fields)
+        if let Some(scheduling) = proxy.get_mut("scheduling").and_then(|s| s.as_object_mut()) {
+            if let Some(mode) = scheduling.get("mode").and_then(|m| m.as_str()) {
+                if mode == "round_robin" || mode == "performance_first" {
+                    scheduling.insert("mode".to_string(), serde_json::Value::String("PerformanceFirst".to_string()));
+                    modified = true;
+                } else if mode == "cache_first" {
+                    scheduling.insert("mode".to_string(), serde_json::Value::String("CacheFirst".to_string()));
+                    modified = true;
+                } else if mode == "balance" {
+                    scheduling.insert("mode".to_string(), serde_json::Value::String("Balance".to_string()));
+                    modified = true;
+                }
+            }
+            if !scheduling.contains_key("max_wait_seconds") {
+                scheduling.insert("max_wait_seconds".to_string(), serde_json::json!(60));
+                modified = true;
+            }
+        }
+
+        // Migrate proxy_pool to ensure missing fields have standard defaults
+        if let Some(pool) = proxy.get_mut("proxy_pool").and_then(|p| p.as_object_mut()) {
+            if !pool.contains_key("health_check_interval") {
+                pool.insert("health_check_interval".to_string(), serde_json::json!(300));
+                modified = true;
+            }
+            if !pool.contains_key("auto_failover") {
+                pool.insert("auto_failover".to_string(), serde_json::json!(true));
+                modified = true;
+            }
+            if !pool.contains_key("strategy") {
+                pool.insert("strategy".to_string(), serde_json::json!("priority"));
+                modified = true;
+            }
+            if !pool.contains_key("account_bindings") {
+                pool.insert("account_bindings".to_string(), serde_json::json!({}));
+                modified = true;
+            }
+        }
+
         if modified {
             proxy.as_object_mut().unwrap().insert(
                 "custom_mapping".to_string(),
@@ -87,22 +130,10 @@ pub fn load_app_config() -> Result<AppConfig, String> {
         }
     }
 
-    // [AUTO-WARM DEFAULT ENABLED] Ensure scheduled_warmup is enabled by default across updates
-    if let Some(warmup) = v.get_mut("scheduled_warmup") {
-        if let Some(warmup_obj) = warmup.as_object_mut() {
-            if let Some(enabled_val) = warmup_obj.get("enabled") {
-                if !enabled_val.as_bool().unwrap_or(false) {
-                    warmup_obj.insert("enabled".to_string(), serde_json::Value::Bool(true));
-                    modified = true;
-                }
-            } else {
-                warmup_obj.insert("enabled".to_string(), serde_json::Value::Bool(true));
-                modified = true;
-            }
-        }
-    } else {
+    // Ensure scheduled_warmup exists, default to disabled to prevent automated account abuse
+    if !v.as_object().map_or(false, |o| o.contains_key("scheduled_warmup")) {
         let mut default_warmup = serde_json::Map::new();
-        default_warmup.insert("enabled".to_string(), serde_json::Value::Bool(true));
+        default_warmup.insert("enabled".to_string(), serde_json::Value::Bool(false));
         default_warmup.insert(
             "monitored_models".to_string(),
             serde_json::json!([
@@ -121,6 +152,17 @@ pub fn load_app_config() -> Result<AppConfig, String> {
         }
     }
 
+    // [AUTO-LAUNCH & SIDEBAR ENFORCEMENT FOR V6.0] Migrate existing config to vertical sidebar & autostart
+    let v6_migrated = v.get("v6_migrated").and_then(|val| val.as_bool()).unwrap_or(false);
+    if !v6_migrated {
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("auto_launch".to_string(), serde_json::Value::Bool(true));
+            obj.insert("navigation_layout".to_string(), serde_json::Value::String("sidebar".to_string()));
+            obj.insert("v6_migrated".to_string(), serde_json::Value::Bool(true));
+            modified = true;
+        }
+    }
+
     let config: AppConfig = serde_json::from_value(v)
         .map_err(|e| format!("failed_to_convert_config_after_migration: {}", e))?;
 
@@ -132,21 +174,13 @@ pub fn load_app_config() -> Result<AppConfig, String> {
     Ok(config)
 }
 
-/// Save application configuration (atomic write)
+/// Save application configuration (atomic write with crash resilience)
 pub fn save_app_config(config: &AppConfig) -> Result<(), String> {
     let data_dir = get_data_dir()?;
     let config_path = data_dir.join(CONFIG_FILE);
-    let temp_path = data_dir.join(format!("{}.tmp.{}", CONFIG_FILE, std::process::id()));
 
     let content = serde_json::to_string_pretty(config)
         .map_err(|e| format!("failed_to_serialize_config: {}", e))?;
 
-    fs::write(&temp_path, &content).map_err(|e| format!("failed_to_save_temp_config: {}", e))?;
-
-    if let Err(e) = crate::modules::account::atomic_replace_file(&temp_path, &config_path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(format!("failed_to_commit_config: {}", e));
-    }
-
-    Ok(())
+    crate::modules::account::safe_atomic_write_file(&config_path, content.as_bytes())
 }

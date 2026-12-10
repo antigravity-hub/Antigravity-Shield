@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 pub mod account;
 pub mod account_service;
 pub mod cache;
@@ -51,3 +54,8 @@ pub mod network_pulse;
 pub mod warp_manager;
 pub mod overlay;
 pub mod remote_mobile;
+pub mod skills;
+pub mod patcher;
+pub mod rtl_sentinel;
+pub mod platform_cdp;
+pub use patcher::*;

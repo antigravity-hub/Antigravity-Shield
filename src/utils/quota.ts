@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { Account, QuotaGroup } from '../types/account';
 
 export interface ResetCycleInfo {
@@ -134,13 +138,13 @@ export function getAccountCycleReset(
         };
     }
 
-    // If 5h quota is 100% full (unused), it is fully ready!
+    // If 5h quota is high (>= 99%), check whether it is actively warmed or cold/unused.
     // Google returns a sliding "now + 5h" dummy reset_time for unused accounts which causes misleading countdowns.
     if (windowType === 'five_hour') {
         const bucketPct = getBucketPercentage(account.quota?.quota_groups, category, '5h');
-        let isFullyFull = false;
-        if (bucketPct !== null && bucketPct >= 100) {
-            isFullyFull = true;
+        let isHighQuota = false;
+        if (bucketPct !== null && bucketPct >= 99) {
+            isHighQuota = true;
         } else if (bucketPct === null && account.quota?.models) {
             const targetModels = account.quota.models.filter(m => {
                 const mName = m.name.toLowerCase();
@@ -148,12 +152,63 @@ export function getAccountCycleReset(
                     ? (mName.startsWith('claude') || mName.startsWith('gpt'))
                     : (mName.startsWith('gemini') || !mName.startsWith('claude'));
             });
-            if (targetModels.length > 0 && targetModels.every(m => (m.percentage ?? 0) >= 100)) {
-                isFullyFull = true;
+            if (targetModels.length > 0 && targetModels.every(m => (m.percentage ?? 0) >= 99)) {
+                isHighQuota = true;
             }
         }
 
-        if (isFullyFull) {
+        // Check if account has an active rolling window (warmed state)
+        let hasActiveConsumption = false;
+        if (account.quota?.quota_groups) {
+            for (const group of account.quota.quota_groups) {
+                const name = (group.display_name || '').toLowerCase();
+                const isCategory = category === 'claude'
+                    ? (name.includes('claude') || name.includes('gpt'))
+                    : (name.includes('gemini') || !name.includes('claude'));
+                if (!isCategory) continue;
+
+                for (const b of group.buckets || []) {
+                    const bWindow = (b.window || '').toLowerCase();
+                    const bId = (b.bucket_id || '').toLowerCase();
+                    const isWeekly = bWindow.includes('week') || bId.includes('week');
+                    const is5h = !isWeekly && (bWindow.includes('5h') || bId.includes('5h') || bWindow.includes('rolling') || bWindow.includes('hour'));
+                    if (is5h) {
+                        const desc = (b.description || '').toLowerCase();
+                        if (desc.includes('used some of your 5-hour limit') || desc.includes('will fully refresh in')) {
+                            hasActiveConsumption = true;
+                        }
+                        if (b.remaining_fraction !== undefined && b.remaining_fraction < 0.9999 && b.remaining_fraction > 0) {
+                            hasActiveConsumption = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        const diffMs = resetTime ? new Date(resetTime).getTime() - now : 0;
+        const isActivelyCountingDown = hasActiveConsumption || (diffMs > 0 && diffMs < 4.85 * 3600 * 1000);
+
+        if (isHighQuota) {
+            if (isActivelyCountingDown && diffMs > 0) {
+                const totalMinutes = Math.max(0, Math.ceil(diffMs / (1000 * 60)));
+                const totalHours = Math.floor(totalMinutes / 60);
+                const hoursInDay = totalHours % 24;
+                const minutesInHour = totalMinutes % 60;
+
+                return {
+                    resetTime,
+                    totalHours,
+                    totalMinutes,
+                    exactDaysRemaining: 0,
+                    daysRemaining: 0,
+                    hoursInDay,
+                    minutesInHour,
+                    isReady: false,
+                    isAvailable: true,
+                    isWarmed: true,
+                };
+            }
+
             return {
                 resetTime,
                 totalHours: 0,
@@ -169,41 +224,10 @@ export function getAccountCycleReset(
         }
     }
 
-    // If weekly quota is 100% full (unused), it is fully ready!
-    if (windowType === 'weekly') {
-        const weeklyPct = getBucketPercentage(account.quota?.quota_groups, category, 'weekly');
-        let isFullyFull = false;
-        if (weeklyPct !== null && weeklyPct >= 100) {
-            isFullyFull = true;
-        } else if (weeklyPct === null && account.quota?.models) {
-            const targetModels = account.quota.models.filter(m => {
-                const mName = m.name.toLowerCase();
-                return category === 'claude'
-                    ? (mName.startsWith('claude') || mName.startsWith('gpt'))
-                    : (mName.startsWith('gemini') || !mName.startsWith('claude'));
-            });
-            if (targetModels.length > 0 && targetModels.every(m => (m.percentage ?? 0) >= 100)) {
-                isFullyFull = true;
-            }
-        }
-
-        if (isFullyFull) {
-            return {
-                resetTime,
-                totalHours: 0,
-                totalMinutes: 0,
-                exactDaysRemaining: 0,
-                daysRemaining: 0,
-                hoursInDay: 0,
-                minutesInHour: 0,
-                isReady: true,
-                isAvailable: true,
-            };
-        }
-    }
-
-    const diffMs = new Date(resetTime).getTime() - now;
-    if (diffMs <= 0) {
+    // For weekly window: If an account has an active, future reset_time, its 7-day cycle is warmed & running!
+    // It is ONLY truly "Ready" (untouched/unwarmed or replenished) if reset_time is missing or already expired.
+    const diffMs = resetTime ? new Date(resetTime).getTime() - now : 0;
+    if (!resetTime || diffMs <= 0) {
         return {
             resetTime,
             totalHours: 0,
@@ -214,6 +238,7 @@ export function getAccountCycleReset(
             minutesInHour: 0,
             isReady: true,
             isAvailable: true,
+            isWarmed: false,
         };
     }
 
@@ -234,6 +259,7 @@ export function getAccountCycleReset(
         minutesInHour,
         isReady: false,
         isAvailable: true,
+        isWarmed: false,
     };
 }
 
@@ -384,11 +410,11 @@ export function isAccountQuotaExhausted(account: Account): boolean {
 
     let isGeminiExhausted = false;
     if (geminiWeekly !== null && gemini5h !== null) {
-        isGeminiExhausted = geminiWeekly <= 0 && gemini5h <= 0;
+        isGeminiExhausted = geminiWeekly <= 0 || gemini5h <= 0;
     } else if (geminiWeekly !== null) {
-        isGeminiExhausted = geminiWeekly <= 0 && (gemini5h === 0 || allGeminiModelsZero);
+        isGeminiExhausted = geminiWeekly <= 0 || allGeminiModelsZero;
     } else if (gemini5h !== null) {
-        isGeminiExhausted = gemini5h <= 0 && allGeminiModelsZero;
+        isGeminiExhausted = gemini5h <= 0 || allGeminiModelsZero;
     } else if (hasGeminiModels) {
         isGeminiExhausted = allGeminiModelsZero;
     }
@@ -423,11 +449,11 @@ export function isAccountQuotaExhausted(account: Account): boolean {
 
     let isClaudeExhausted = false;
     if (claudeWeekly !== null && claude5h !== null) {
-        isClaudeExhausted = claudeWeekly <= 0 && claude5h <= 0;
+        isClaudeExhausted = claudeWeekly <= 0 || claude5h <= 0;
     } else if (claudeWeekly !== null) {
-        isClaudeExhausted = claudeWeekly <= 0 && (claude5h === 0 || allClaudeModelsZero);
+        isClaudeExhausted = claudeWeekly <= 0 || allClaudeModelsZero;
     } else if (claude5h !== null) {
-        isClaudeExhausted = claude5h <= 0 && allClaudeModelsZero;
+        isClaudeExhausted = claude5h <= 0 || allClaudeModelsZero;
     } else if (claudeModels.length > 0) {
         isClaudeExhausted = allClaudeModelsZero;
     }

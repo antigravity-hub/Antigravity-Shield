@@ -1,8 +1,12 @@
-/**
- * 账号表格组件
- * 支持拖拽排序功能，用户可以通过拖拽行来调整账号顺序
+﻿/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
  */
-import { useMemo, useState } from 'react';
+/**
+ * Account Table Component
+ * Supports drag-and-drop reordering of accounts
+ */
+import { useMemo, useState, Fragment } from 'react';
 import {
     DndContext,
     closestCenter,
@@ -39,6 +43,8 @@ import {
     ExternalLink,
     Copy,
     QrCode,
+    AlertTriangle,
+    Users,
 } from 'lucide-react';
 import type { Account, ModelQuota } from '../../types/account';
 import { useTranslation } from 'react-i18next';
@@ -49,18 +55,19 @@ import { WeeklyCountdown } from './WeeklyCountdown';
 import { MODEL_CONFIG, sortModels, getModelProtectionKey, resolveQuotaModels, ensurePinnedImageSelector, getModelShortDisplayName } from '../../config/modelConfig';
 import { categorizeModel } from '../../utils/modelCategory';
 import { getAccountFiveHourReset, isAccountQuotaExhausted } from '../../utils/quota';
+import { clusterAccountsByFamily, FamilyGroup } from '../../utils/familyGroup';
 import { cn } from '../../utils/cn';
-import { getValidationBlockedStatusLabel } from './accountValidationStatus';
+import { getValidationBlockedStatusLabel, isValidationBlockedTos } from './accountValidationStatus';
 import { getLiveLimitForModel } from '../../utils/liveLimit';
 import { AccountActionControls } from './AccountActionControls';
 import HelpTooltip from '../common/HelpTooltip';
-import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl } from '../../utils/guideOpener';
+import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl, isAccountTosViolation } from '../../utils/guideOpener';
 import { copyToClipboard } from '../../utils/clipboard';
 import { showToast } from '../common/ToastContainer';
 
 
 // ============================================================================
-// 类型定义
+// Type definitions
 // ============================================================================
 
 interface AccountTableProps {
@@ -81,12 +88,14 @@ interface AccountTableProps {
     onToggleProxy: (accountId: string) => void;
     onWarmup?: (accountId: string) => void;
     onUpdateLabel?: (accountId: string, label: string) => void;
-    /** 拖拽排序回调，当用户完成拖拽时触发 */
+    /** Drag-sort callback invoked when user finishes dragging */
     onReorder?: (accountIds: string[]) => void;
     onViewError: (accountId: string) => void;
     quotaWindow?: '5h' | 'weekly';
     quotaProvider?: 'gemini' | 'claude';
     showLastUsed?: boolean;
+    autoSort?: boolean;
+    accountFamilyMap?: Map<string, FamilyGroup>;
 }
 
 interface SortableRowProps {
@@ -112,6 +121,9 @@ interface SortableRowProps {
     quotaProvider?: 'gemini' | 'claude';
     showLastUsed?: boolean;
     columnOrder: string[];
+    autoSort?: boolean;
+    isFamilyMember?: boolean;
+    isLastInFamily?: boolean;
 }
 
 interface AccountRowContentProps {
@@ -135,10 +147,12 @@ interface AccountRowContentProps {
     quotaProvider?: 'gemini' | 'claude';
     showLastUsed?: boolean;
     columnOrder: string[];
+    isFamilyMember?: boolean;
+    isLastInFamily?: boolean;
 }
 
 // ============================================================================
-// 辅助函数
+// Helper functions
 // ============================================================================
 
 
@@ -168,12 +182,12 @@ function isModelProtected(protectedModels: string[] | undefined, modelName: stri
 }
 
 // ============================================================================
-// 子组件
+// Subcomponents
 // ============================================================================
 
 /**
- * 可拖拽的表格行组件
- * 使用 @dnd-kit/sortable 实现拖拽功能
+ * Draggable table row component
+ * Implements drag-and-drop using @dnd-kit/sortable
  */
 function SortableAccountRow({
     account,
@@ -198,6 +212,9 @@ function SortableAccountRow({
     quotaProvider = 'gemini',
     showLastUsed,
     columnOrder,
+    autoSort = false,
+    isFamilyMember = false,
+    isLastInFamily = false,
 }: SortableRowProps) {
     const { t } = useTranslation();
     const hasAnyActiveTarget = useAccountStore((state) => state.hasAnyActiveTarget);
@@ -210,43 +227,57 @@ function SortableAccountRow({
         transform,
         transition,
         isDragging: isSortableDragging,
-    } = useSortable({ id: account.id });
+    } = useSortable({ id: account.id, disabled: autoSort });
 
-    const style = {
+    const style: React.CSSProperties = {
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isSortableDragging ? 0.5 : 1,
         zIndex: isSortableDragging ? 1000 : 'auto',
+        borderColor: isFamilyMember ? 'var(--color-badge-border)' : undefined,
     };
 
     return (
         <tr
             ref={setNodeRef}
-            style={style as React.CSSProperties}
+            style={style}
             className={cn(
                 "group transition-colors border-b border-gray-100 dark:border-base-200",
+                isFamilyMember && "bg-[rgba(var(--color-accent-rgb,147,233,190),0.02)]",
                 account.validation_blocked && "bg-amber-500/[0.06] dark:bg-amber-950/20 border-l-4 border-l-amber-500",
-                isAnyActive && !account.validation_blocked && "bg-emerald-50/40 dark:bg-emerald-950/20",
-                isDragging && "bg-emerald-100 dark:bg-emerald-900/30 shadow-lg",
+                isAnyActive && !account.validation_blocked && "bg-[rgba(var(--color-accent-rgb),0.04)]",
+                isDragging && "bg-[rgba(var(--color-accent-rgb),0.12)] shadow-lg",
                 !isDragging && !isAnyActive && !account.validation_blocked && "hover:bg-gray-50 dark:hover:bg-base-200",
                 !isDragging && account.validation_blocked && "hover:bg-amber-500/10 dark:hover:bg-amber-950/30",
-                !isDragging && isAnyActive && !account.validation_blocked && "hover:bg-emerald-50/60 dark:hover:bg-emerald-950/30",
+                !isDragging && isAnyActive && !account.validation_blocked && "hover:bg-[rgba(var(--color-accent-rgb),0.08)]",
                 (isExhausted || account.disabled || account.proxy_disabled) && "opacity-60 grayscale bg-slate-50/70 dark:bg-slate-900/40 hover:opacity-85 transition-opacity"
             )}
         >
-            {/* 拖拽手柄 */}
-            <td className="pl-2 py-1 w-8 align-middle">
+            {/* Drag Handle */}
+            <td className={cn(
+                "pl-2 py-1 w-8 align-middle",
+                isFamilyMember && "border-l-2 border-dashed border-[var(--color-badge-border)]",
+                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+            )}>
                 <div
-                    {...attributes}
-                    {...listeners}
-                    className="flex items-center justify-center w-6 h-6 cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-                    title={t('accounts.drag_to_reorder')}
+                    {...(autoSort ? {} : attributes)}
+                    {...(autoSort ? {} : listeners)}
+                    className={cn(
+                        "flex items-center justify-center w-6 h-6 transition-colors rounded select-none",
+                        autoSort
+                            ? "cursor-not-allowed text-gray-300 dark:text-gray-600 opacity-40"
+                            : "cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+                    )}
+                    title={autoSort ? t('accounts.drag_disabled_autosort', 'Manual reordering disabled while Auto Sort is active') : t('accounts.drag_to_reorder')}
                 >
                     <GripVertical className="w-4 h-4" />
                 </div>
             </td>
-            {/* 复选框 */}
-            <td className="px-2 py-1 w-10 align-middle">
+            {/* Checkbox */}
+            <td className={cn(
+                "px-2 py-1 w-10 align-middle",
+                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+            )}>
                 <input
                     type="checkbox"
                     className="checkbox checkbox-sm rounded border-2 border-gray-400 dark:border-gray-500 checked:border-blue-600 checked:bg-blue-600 [--chkbg:theme(colors.blue.600)] [--chkfg:white]"
@@ -276,14 +307,16 @@ function SortableAccountRow({
                 quotaProvider={quotaProvider}
                 showLastUsed={showLastUsed}
                 columnOrder={columnOrder}
+                isFamilyMember={isFamilyMember}
+                isLastInFamily={isLastInFamily}
             />
         </tr>
     );
 }
 
 /**
- * 账号行内容组件
- * 渲染邮箱、配额、最后使用时间和操作按钮等列
+ * Account row content component
+ * Renders email, quota, last used timestamp, and action buttons
  */
 function AccountRowContent({
     account,
@@ -306,6 +339,8 @@ function AccountRowContent({
     quotaProvider = 'gemini',
     showLastUsed,
     columnOrder,
+    isFamilyMember,
+    isLastInFamily,
 }: AccountRowContentProps) {
     const { t } = useTranslation();
     const { config, showAllQuotas } = useConfigStore();
@@ -317,7 +352,7 @@ function AccountRowContent({
     const isExhausted = isAccountQuotaExhausted(account);
     const validationBlockedLabel = getValidationBlockedStatusLabel(account.validation_blocked_reason, t);
 
-    // 自定义标签编辑状态
+    // Custom label editing state
     const [isEditingLabel, setIsEditingLabel] = useState(false);
     const [labelInput, setLabelInput] = useState(account.custom_label || '');
 
@@ -341,12 +376,12 @@ function AccountRowContent({
         }
     };
 
-    // 获取要显示的模型列表
+    // Get: List of models to display
     const pinnedModels = ensurePinnedImageSelector(
         config?.pinned_quota_models?.models || Object.keys(MODEL_CONFIG),
     );
 
-    // 根据 show_all 状态决定显示哪些模型
+    // Filter models based on show_all flag
     const uniqueLabels = new Set<string>();
     const displayModels = sortModels(
         (showAllQuotas
@@ -406,62 +441,94 @@ function AccountRowContent({
     });
 
     const renderEmailCell = () => (
-        <td key="email" className="px-2 py-1 align-middle min-w-[160px] max-w-[260px]">
+        <td key="email" className={cn(
+            "px-2 py-1 align-middle min-w-[160px] max-w-[260px]",
+            isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+        )}>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <span className={cn(
                     "font-medium text-sm truncate max-w-[180px] xl:max-w-[240px] inline-block transition-colors",
-                    isAnyActive ? "text-emerald-700 dark:text-emerald-400 font-semibold" : "text-gray-900 dark:text-base-content"
+                    isAnyActive ? "text-[var(--color-accent)] font-semibold" : "text-gray-900 dark:text-base-content"
                 )} title={account.email}>
                     {account.email}
                 </span>
 
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    {isFamilyMember && (
+                        <span 
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border select-none"
+                            style={{
+                                backgroundColor: 'var(--color-badge-bg)',
+                                color: 'var(--color-accent)',
+                                borderColor: 'var(--color-badge-border)',
+                            }}
+                            title={t('accounts.family_group_desc', 'Accounts sharing the same pooled family quota')}
+                        >
+                            <Users className="w-2.5 h-2.5" />
+                            {t('accounts.family_badge', 'Family')}
+                        </span>
+                    )}
                     {isPlatformActive && (
                         <span 
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[10px] font-extrabold border border-emerald-500/30"
-                            title="Active in Antigravity Platform"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border"
+                            style={{
+                                backgroundColor: 'var(--color-badge-bg)',
+                                color: 'var(--color-badge-text)',
+                                borderColor: 'var(--color-badge-border)',
+                            }}
+                            title={t('accounts.table.active_in_antigravity_platform', "Active in Antigravity Platform")}
                         >
                             <span className="relative flex h-1.5 w-1.5">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500 shadow-[0_0_6px_#10b981]"></span>
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                                <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                             </span>
-                            Platform
+                            {t('accounts.table.platform', "Platform")}
                         </span>
                     )}
                     {isIdeActive && (
                         <span 
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 dark:bg-sky-500/20 text-sky-600 dark:text-sky-400 text-[10px] font-extrabold border border-sky-500/30"
-                            title="Active in Antigravity IDE"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border"
+                            style={{
+                                backgroundColor: 'var(--color-badge-bg)',
+                                color: 'var(--color-badge-text)',
+                                borderColor: 'var(--color-badge-border)',
+                            }}
+                            title={t('accounts.table.active_in_antigravity_ide', "Active in Antigravity IDE")}
                         >
                             <span className="relative flex h-1.5 w-1.5">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-sky-500 shadow-[0_0_6px_#0284c7]"></span>
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                                <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                             </span>
                             IDE
                         </span>
                     )}
                     {isCliActive && (
                         <span 
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 text-[10px] font-extrabold border border-indigo-500/30"
-                            title="Active in Antigravity CLI"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-teal-500/15 dark:bg-teal-500/20 text-teal-600 dark:text-teal-400 text-[10px] font-extrabold border border-teal-500/30"
+                            title={t('accounts.table.active_in_antigravity_cli', "Active in Antigravity CLI")}
                         >
                             <span className="relative flex h-1.5 w-1.5">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-indigo-500 shadow-[0_0_6px_#6366f1]"></span>
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-teal-500 shadow-[0_0_6px_#14b8a6]"></span>
                             </span>
                             CLI
                         </span>
                     )}
                     {!isPlatformActive && !isIdeActive && !isCliActive && isCurrent && (
                         <span 
-                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[10px] font-extrabold border border-emerald-500/30"
-                            title="Active in Antigravity"
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold border"
+                            style={{
+                                backgroundColor: 'var(--color-badge-bg)',
+                                color: 'var(--color-badge-text)',
+                                borderColor: 'var(--color-badge-border)',
+                            }}
+                            title={t('accounts.table.active_in_antigravity', "Active in Antigravity")}
                         >
                             <span className="relative flex h-1.5 w-1.5">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500 shadow-[0_0_6px_#10b981]"></span>
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                                <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                             </span>
-                            Active
+                            {t('accounts.table.active', "Active")}
                         </span>
                     )}
                     {isDisabled && (
@@ -497,10 +564,19 @@ function AccountRowContent({
                         <button
                             type="button"
                             onClick={(e) => { e.stopPropagation(); onViewError(); }}
-                            className="px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/80 text-amber-700 dark:text-amber-400 text-[10px] font-bold flex items-center gap-1 shadow-sm border border-amber-200/60 dark:border-amber-800/60 cursor-pointer transition-colors"
+                            className={cn(
+                                "px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 shadow-sm border cursor-pointer transition-colors",
+                                isValidationBlockedTos(account.validation_blocked_reason)
+                                    ? "bg-red-100 hover:bg-red-200 dark:bg-red-900/50 dark:hover:bg-red-900/80 text-red-600 dark:text-red-400 border-red-200/60 dark:border-red-800/60"
+                                    : "bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900/80 text-amber-700 dark:text-amber-400 border-amber-200/60 dark:border-amber-800/60"
+                            )}
                             title={t('accounts.click_to_view_error', 'Click to view verification details and link')}
                         >
-                            <Clock className="w-2.5 h-2.5" />
+                            {isValidationBlockedTos(account.validation_blocked_reason) ? (
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                            ) : (
+                                <Clock className="w-2.5 h-2.5" />
+                            )}
                             <span className="underline decoration-dotted underline-offset-2">{validationBlockedLabel}</span>
                         </button>
                     )}
@@ -517,7 +593,14 @@ function AccountRowContent({
 
                     {account.quota?.subscription_tier && (() => {
                         const tier = account.quota.subscription_tier.toLowerCase();
-                        if (tier.includes('ultra')) {
+                        if (tier.includes('restricted') || tier.includes('3501')) {
+                            return (
+                                <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default" title={account.quota.subscription_tier}>
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    {t('accounts.tier.region_blocked', 'REGION BLOCKED')}
+                                </span>
+                            );
+                        } else if (tier.includes('ultra')) {
                             return (
                                 <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-purple-600 to-pink-600 text-white text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default">
                                     <Gem className="w-2.5 h-2.5 fill-current" />
@@ -525,15 +608,22 @@ function AccountRowContent({
                                 </span>
                             );
                         } else if (tier.includes('pro')) {
+                            const isTrial = tier.includes('trial');
                             return (
-                                <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default">
+                                <span className="relative inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-emerald-600 via-teal-600 to-[#129a5f] text-white text-[10px] font-bold shadow-sm hover:scale-105 transition-transform cursor-default" title={account.quota.subscription_tier}>
                                     <Diamond className="w-2.5 h-2.5 fill-current" />
                                     {t('accounts.pro')}
+                                    {isTrial && (
+                                        <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-amber-400 text-amber-950 text-[8px] font-black tracking-wider uppercase ml-1 shadow-2xs" title={t('accounts.table.trial_account', "Trial Account")}>
+                                            <svg className="w-2 h-2 fill-current" viewBox="0 0 24 24"><path d="M12 2l2.4 7.4h7.6l-6.2 4.5 2.4 7.4-6.2-4.5-6.2 4.5 2.4-7.4-6.2-4.5h7.6z"/></svg>
+                                            {t('accounts.table.trial', "trial")}
+                                        </span>
+                                    )}
                                 </span>
                             );
                         } else {
                             return (
-                                <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-400 text-[10px] font-bold shadow-sm border border-gray-200 dark:border-white/10 hover:bg-gray-200 transition-colors cursor-default">
+                                <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-400 text-[10px] font-bold shadow-sm border border-gray-200 dark:border-white/10 hover:bg-gray-200 transition-colors cursor-default" title={t('accounts.card.google_ai_free', "Google AI Free")}>
                                     <Circle className="w-2.5 h-2.5" />
                                     {t('accounts.free')}
                                 </span>
@@ -581,12 +671,80 @@ function AccountRowContent({
     );
 
     const renderModelsCell = () => {
+        const isTos = isAccountTosViolation(account);
         const validationUrl = extractAccountValidationUrl(account);
         const hasValidationUrl = Boolean(validationUrl);
 
         return (
-            <td key="models" className="px-2 py-1 align-middle min-w-[260px]">
-                {account.validation_blocked ? (
+            <td key="models" className={cn(
+                "px-2 py-1 align-middle min-w-[260px]",
+                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+            )}>
+                {isTos ? (
+                    <div className="flex items-center justify-between gap-2.5 py-1.5 px-3 rounded-xl border bg-red-500/10 dark:bg-red-900/20 border-red-500/30 dark:border-red-500/30 shadow-sm animate-fadeIn">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <div className="p-1 rounded-lg bg-red-500/20 text-red-600 dark:text-red-400 shrink-0">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                            </div>
+                            <span className="text-xs font-bold text-red-800 dark:text-red-300 truncate">
+                                {t('accounts.tos_violation_title', 'Suspended: Google Terms of Service')}
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                            {hasValidationUrl ? (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openExternalUrl(validationUrl!);
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg shadow-sm shadow-red-500/20 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                        title={t('accounts.submit_appeal_tooltip', 'Open Google official appeal form in browser')}
+                                    >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        <span>{t('accounts.submit_appeal_btn', 'Submit Appeal')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            copyToClipboard(validationUrl!);
+                                            showToast(t('accounts.appeal_url_copied', 'Appeal link copied to clipboard'), 'success');
+                                        }}
+                                        className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-red-500/20 rounded-lg transition-colors cursor-pointer shrink-0"
+                                        title={t('accounts.copy_appeal_url', 'Copy Appeal Link')}
+                                    >
+                                        <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                </>
+                            ) : null}
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (onRefresh) onRefresh();
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-red-700 dark:text-red-300 hover:bg-red-500/20 rounded-lg border border-red-500/40 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                title={t('accounts.recheck_tooltip', 'Clear block status and re-check account quota')}
+                            >
+                                <RefreshCw className={cn("w-3 h-3", isRefreshing && "animate-spin")} />
+                                <span>{t('accounts.recheck_btn', 'Re-check')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onViewError();
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline shrink-0 cursor-pointer"
+                                title={t('accounts.view_error_details_tooltip', 'View full error details')}
+                            >
+                                <span>{t('accounts.view_error', 'View Error')}</span>
+                            </button>
+                        </div>
+                    </div>
+                ) : account.validation_blocked ? (
                     <div className="flex items-center justify-between gap-2.5 py-1.5 px-3 rounded-xl border bg-amber-500/10 dark:bg-amber-900/20 border-amber-500/30 dark:border-amber-500/30 shadow-sm animate-fadeIn">
                         <div className="flex items-center gap-2 min-w-0">
                             <div className="p-1 rounded-lg bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
@@ -720,7 +878,10 @@ function AccountRowContent({
     const renderFiveHourCell = () => {
         if (account.validation_blocked) {
             return (
-                <td key="five_hour" className="px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]">
+                <td key="five_hour" className={cn(
+                    "px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]",
+                    isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+                )}>
                     <span className="text-[11px] text-amber-600/70 dark:text-amber-400/70 font-mono px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">
                         —
                     </span>
@@ -731,9 +892,12 @@ function AccountRowContent({
         const fiveHour = getAccountFiveHourReset(account, quotaProvider);
         if (!fiveHour.isAvailable) {
             return (
-                <td key="five_hour" className="px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]">
+                <td key="five_hour" className={cn(
+                    "px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]",
+                    isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+                )}>
                     <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
-                        N/A (Free)
+                        {t('accounts.table.n_a_free', "N/A (Free)")}
                     </span>
                 </td>
             );
@@ -751,7 +915,10 @@ function AccountRowContent({
             : readyTooltip;
 
         return (
-            <td key="five_hour" className="px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]">
+            <td key="five_hour" className={cn(
+                "px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]",
+                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+            )}>
                 <div className="flex items-center gap-1.5" title={isWarmed ? warmedTooltip : (isReady ? readyTooltip : countdownTooltip)}>
                     {isWarmed ? (
                         <div className="flex items-center gap-1">
@@ -762,8 +929,8 @@ function AccountRowContent({
                         </div>
                     ) : isReady ? (
                         <div className="flex items-center gap-1">
-                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" strokeWidth={2.5} />
-                            <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                            <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-accent)' }} strokeWidth={2.5} />
+                            <span className="font-mono text-xs font-bold text-[var(--color-accent)]">
                                 {t('common.ready', 'Ready')}
                             </span>
                         </div>
@@ -783,7 +950,10 @@ function AccountRowContent({
     const renderWeeklyCell = () => {
         if (account.validation_blocked) {
             return (
-                <td key="weekly" className="px-2 py-1 align-middle whitespace-nowrap w-[118px] min-w-[114px]">
+                <td key="weekly" className={cn(
+                    "px-2 py-1 align-middle whitespace-nowrap w-[118px] min-w-[114px]",
+                    isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+                )}>
                     <span className="text-[11px] text-amber-600/70 dark:text-amber-400/70 font-mono px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">
                         —
                     </span>
@@ -792,14 +962,20 @@ function AccountRowContent({
         }
 
         return (
-            <td key="weekly" className="px-2 py-1 align-middle whitespace-nowrap w-[118px] min-w-[114px]">
+            <td key="weekly" className={cn(
+                "px-2 py-1 align-middle whitespace-nowrap w-[118px] min-w-[114px]",
+                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+            )}>
                 <WeeklyCountdown account={account} provider={quotaProvider} layout="table" />
             </td>
         );
     };
 
     const renderLastUsedCell = () => (
-        <td key="last_used" className="px-2 py-1 align-middle w-[85px] min-w-[80px]">
+        <td key="last_used" className={cn(
+            "px-2 py-1 align-middle w-[85px] min-w-[80px]",
+            isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+        )}>
             <div className="flex flex-col">
                 <span className="text-xs font-medium text-gray-600 dark:text-gray-400 font-mono whitespace-nowrap">
                     {new Date(account.last_used * 1000).toLocaleDateString()}
@@ -831,7 +1007,9 @@ function AccountRowContent({
                         ? "bg-slate-50 dark:bg-[#0c1422]"
                         : "bg-white dark:bg-base-100",
                 !isAnyActive && !isExhausted && "group-hover:bg-gray-50 dark:group-hover:bg-base-200",
-                isAnyActive && "group-hover:bg-emerald-50/80 dark:group-hover:bg-[#0a2f26]"
+                isAnyActive && "group-hover:bg-emerald-50/80 dark:group-hover:bg-[#0a2f26]",
+                isFamilyMember && "border-r-2 border-dashed border-[var(--color-badge-border)]",
+                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
             )}>
                 <AccountActionControls
                     account={account}
@@ -862,7 +1040,7 @@ function AccountRowContent({
 // ============================================================================
 
 /**
- * 账号表格组件
+ * Account Table Component
  * 支持拖拽排序、多选、批量操作等功能
  */
 const DEFAULT_COLUMN_ORDER = ['email', 'models', 'five_hour', 'weekly', 'last_used'];
@@ -890,6 +1068,8 @@ function AccountTable({
     quotaWindow,
     quotaProvider = 'gemini',
     showLastUsed = false,
+    autoSort = false,
+    accountFamilyMap: propAccountFamilyMap,
 }: AccountTableProps) {
     const { t } = useTranslation();
 
@@ -932,7 +1112,7 @@ function AccountTable({
         });
     };
 
-    // 配置拖拽传感器
+    // Config: Drag sensor
     const sensors = useSensors(
         useSensor(PointerSensor, {
             activationConstraint: { distance: 8 }, // 需要移动 8px 才触发拖拽
@@ -1075,6 +1255,11 @@ function AccountTable({
         );
     }
 
+    const accountFamilyMap = useMemo(() => {
+        if (propAccountFamilyMap) return propAccountFamilyMap;
+        return clusterAccountsByFamily(accounts).accountFamilyMap;
+    }, [propAccountFamilyMap, accounts]);
+
     return (
         <DndContext
             sensors={sensors}
@@ -1103,39 +1288,97 @@ function AccountTable({
                     </thead>
                     <SortableContext items={accountIds} strategy={verticalListSortingStrategy}>
                         <tbody className="divide-y divide-gray-100 dark:divide-base-200">
-                            {accounts.map((account) => (
-                                <SortableAccountRow
-                                    key={account.id}
-                                    account={account}
-                                    selected={selectedIds.has(account.id)}
-                                    isRefreshing={refreshingIds.has(account.id)}
-                                    isCurrent={account.id === currentAccountId}
-                                    isSwitching={account.id === switchingAccountId}
-                                    switchingTarget={account.id === switchingAccountId ? switchingTarget : null}
-                                    isDragging={account.id === activeId}
-                                    onSelect={() => onToggleSelect(account.id)}
-                                    onSwitch={(targetIde?: string) => onSwitch(account.id, targetIde)}
-                                    onRefresh={() => onRefresh(account.id)}
-                                    onViewDevice={() => onViewDevice(account.id)}
-                                    onViewDetails={() => onViewDetails(account.id)}
-                                    onExport={() => onExport(account.id)}
-                                    onDelete={() => onDelete(account.id)}
-                                    onToggleProxy={() => onToggleProxy(account.id)}
-                                    onWarmup={onWarmup ? () => onWarmup(account.id) : undefined}
-                                    onUpdateLabel={onUpdateLabel ? (label: string) => onUpdateLabel(account.id, label) : undefined}
-                                    onViewError={() => onViewError(account.id)}
-                                    quotaWindow={quotaWindow}
-                                    quotaProvider={quotaProvider}
-                                    showLastUsed={showLastUsed}
-                                    columnOrder={columnOrder}
-                                />
-                            ))}
+                            {accounts.map((account) => {
+                                const family = accountFamilyMap.get(account.id);
+                                const isFamilyMember = Boolean(family && family.isFamily);
+                                const familyMembersInView = isFamilyMember
+                                    ? accounts.filter((a) => family!.accountIds.includes(a.id))
+                                    : [];
+                                const isFirstInFamily = isFamilyMember && familyMembersInView[0]?.id === account.id;
+                                const isLastInFamily = isFamilyMember && familyMembersInView[familyMembersInView.length - 1]?.id === account.id;
+                                const totalFamilyCount = family ? family.accountIds.length : familyMembersInView.length;
+
+                                return (
+                                    <Fragment key={account.id}>
+                                        {isFirstInFamily && (
+                                            <tr
+                                                key={`family-header-${family!.id}`}
+                                                className="transition-colors"
+                                            >
+                                                <td
+                                                    colSpan={3 + columnOrder.length}
+                                                    className="py-1 px-3 border-t-2 border-l-2 border-r-2 border-dashed"
+                                                    style={{
+                                                        borderColor: 'var(--color-badge-border)',
+                                                        backgroundColor: 'rgba(var(--color-accent-rgb, 147, 233, 190), 0.04)',
+                                                    }}
+                                                >
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2">
+                                                            <span
+                                                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-base-100 border shadow-2xs select-none"
+                                                                style={{
+                                                                    borderColor: 'var(--color-badge-border)',
+                                                                    color: 'var(--color-accent)',
+                                                                }}
+                                                            >
+                                                                <Users className="w-3 h-3" style={{ color: 'var(--color-accent)' }} />
+                                                                <span>{t('accounts.family_group', 'Family Group')}</span>
+                                                                <span
+                                                                    className="text-[9px] font-mono px-1 rounded font-semibold"
+                                                                    style={{
+                                                                        backgroundColor: 'var(--color-badge-bg)',
+                                                                        color: 'var(--color-accent)',
+                                                                    }}
+                                                                >
+                                                                    {totalFamilyCount}
+                                                                </span>
+                                                            </span>
+                                                            <span className="text-[10px] text-gray-500 dark:text-gray-400 hidden sm:inline">
+                                                                {t('accounts.family_group_desc', 'Accounts sharing the same pooled family quota')}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        )}
+                                        <SortableAccountRow
+                                            key={account.id}
+                                            account={account}
+                                            selected={selectedIds.has(account.id)}
+                                            isRefreshing={refreshingIds.has(account.id)}
+                                            isCurrent={account.id === currentAccountId}
+                                            isSwitching={account.id === switchingAccountId}
+                                            switchingTarget={account.id === switchingAccountId ? switchingTarget : null}
+                                            isDragging={account.id === activeId}
+                                            onSelect={() => onToggleSelect(account.id)}
+                                            onSwitch={(targetIde?: string) => onSwitch(account.id, targetIde)}
+                                            onRefresh={() => onRefresh(account.id)}
+                                            onViewDevice={() => onViewDevice(account.id)}
+                                            onViewDetails={() => onViewDetails(account.id)}
+                                            onExport={() => onExport(account.id)}
+                                            onDelete={() => onDelete(account.id)}
+                                            onToggleProxy={() => onToggleProxy(account.id)}
+                                            onWarmup={onWarmup ? () => onWarmup(account.id) : undefined}
+                                            onUpdateLabel={onUpdateLabel ? (label: string) => onUpdateLabel(account.id, label) : undefined}
+                                            onViewError={() => onViewError(account.id)}
+                                            quotaWindow={quotaWindow}
+                                            quotaProvider={quotaProvider}
+                                            showLastUsed={showLastUsed}
+                                            columnOrder={columnOrder}
+                                            autoSort={autoSort}
+                                            isFamilyMember={isFamilyMember}
+                                            isLastInFamily={isLastInFamily}
+                                        />
+                                    </Fragment>
+                                );
+                            })}
                         </tbody>
                     </SortableContext>
                 </table>
             </div>
 
-            {/* 拖拽悬浮预览层 */}
+            {/* Drag overlay preview */}
             <DragOverlay>
                 {
                     activeAccount ? (

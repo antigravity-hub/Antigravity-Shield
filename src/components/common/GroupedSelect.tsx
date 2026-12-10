@@ -1,5 +1,10 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, Check, Edit3 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 
@@ -16,7 +21,7 @@ interface GroupedSelectProps {
     placeholder?: string;
     className?: string;
     disabled?: boolean;
-    allowCustomInput?: boolean; // 新增: 是否允许自定义输入
+    allowCustomInput?: boolean; // Whether custom input is allowed
 }
 
 export default function GroupedSelect({
@@ -26,8 +31,9 @@ export default function GroupedSelect({
     placeholder = 'Select...',
     className = '',
     disabled = false,
-    allowCustomInput = false // 新增: 默认不允许自定义输入
+    allowCustomInput = false // 新增: default不允许自定义输入
 }: GroupedSelectProps) {
+    const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0, width: 0 });
     const [customInput, setCustomInput] = useState(''); // 新增: 自定义输入值
@@ -46,11 +52,11 @@ export default function GroupedSelect({
         return acc;
     }, {} as Record<string, SelectOption[]>);
 
-    // 获取当前选中项的标签
+    // Get: current选中项的标签
     const selectedOption = options.find(opt => opt.value === value);
     const selectedLabel = selectedOption?.label || value || placeholder;
 
-    // 更新下拉菜单位置
+    // Update: 下拉菜单位置
     const updateDropdownPosition = () => {
         if (buttonRef.current) {
             const rect = buttonRef.current.getBoundingClientRect();
@@ -65,7 +71,7 @@ export default function GroupedSelect({
     // 点击外部关闭下拉菜单
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
-            // 修复: 检查点击是否在容器或下拉菜单内部
+            // Fix: check点击是否在容器或下拉菜单内部
             const target = event.target as Node;
             const isClickInsideContainer = containerRef.current?.contains(target);
             const isClickInsideDropdown = dropdownRef.current?.contains(target);
@@ -214,7 +220,7 @@ export default function GroupedSelect({
                                             handleCustomInputSubmit();
                                         }
                                     }}
-                                    placeholder="输入自定义模型 ID..."
+                                    placeholder={t('common.custom_model_placeholder', 'Enter custom model ID...')}
                                     className={cn(
                                         'flex-1 px-2 py-1 text-[10px] font-mono',
                                         'bg-white dark:bg-gray-800',
@@ -236,7 +242,7 @@ export default function GroupedSelect({
                                             : 'bg-gray-200 dark:bg-gray-700 text-gray-400 dark:text-gray-500 cursor-not-allowed'
                                     )}
                                 >
-                                    确定
+                                    {t('common.confirm', 'Confirm')}
                                 </button>
                             </div>
                         </div>

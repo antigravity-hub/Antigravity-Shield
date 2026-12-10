@@ -1,3 +1,7 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw, X, Bot } from 'lucide-react';
@@ -191,7 +195,7 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
 
     const executeDroidSync = async () => {
         if (!previewModels.some(m => m.isAg)) {
-            showToast(t('proxy.droid_sync.toast.no_models_selected', { defaultValue: '请至少选择一个模型' }), 'error');
+            showToast(t('proxy.droid_sync.toast.no_models_selected', { defaultValue: 'Please select at least one model' }), 'error');
             return;
         }
         setSyncing(true);
@@ -201,11 +205,11 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
                 return rest;
             });
             const added = await invoke<number>('execute_droid_sync', { customModels });
-            showToast(t('proxy.droid_sync.toast.sync_success_count', { count: added, defaultValue: `已添加 ${added} 个模型到 Droid` }), 'success');
+            showToast(t('proxy.droid_sync.toast.sync_success_count', { count: added, defaultValue: `Added ${added} models to Droid` }), 'success');
             onSyncDone();
             onClose();
         } catch (error: any) {
-            showToast(t('proxy.droid_sync.toast.sync_error', { error: error.toString(), defaultValue: `同步失败: ${error.toString()}` }), 'error');
+            showToast(t('proxy.droid_sync.toast.sync_error', { error: error.toString(), defaultValue: `Sync failed: ${error.toString()}` }), 'error');
         } finally {
             setSyncing(false);
         }
@@ -227,9 +231,9 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
                             </div>
                             <div>
                                 <h3 className="text-sm font-bold text-gray-900 dark:text-base-content">
-                                    {t('proxy.droid_sync.modal_title', { defaultValue: '添加模型到 Droid' })}
+                                    {t('proxy.droid_sync.modal_title', { defaultValue: 'Add Models to Droid' })}
                                 </h3>
-                                <p className="text-[10px] text-gray-400 mt-0.5">~/.factory/settings.json</p>
+                                <p className="text-[10px] text-gray-400 mt-0.5">{t('proxy.droid_sync.factory_settings_json', "~/.factory/settings.json")}</p>
                             </div>
                         </div>
                         <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-base-300 transition-colors">
@@ -238,15 +242,15 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
                     </div>
                 </div>
 
-                {/* 模型选择区 */}
+                {/* model选择区 */}
                 <div className="px-5 pb-3 shrink-0 border-b border-gray-100 dark:border-base-200">
                     <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                            {t('proxy.droid_sync.select_models', { defaultValue: '选择要添加的模型' })}
+                            {t('proxy.droid_sync.select_models', { defaultValue: 'Select Models to Add' })}
                             <span className="ml-2 text-gray-300">{selectedModels.size}/{antigravityModels.length}</span>
                         </span>
                         <button onClick={toggleAll} className="text-[10px] text-blue-500 hover:text-blue-600 font-medium transition-colors">
-                            {allSelected ? t('common.deselect_all', { defaultValue: '取消全选' }) : t('common.select_all', { defaultValue: '全选' })}
+                            {allSelected ? t('common.deselect_all', { defaultValue: 'Deselect All' }) : t('common.select_all', { defaultValue: 'Select All' })}
                         </button>
                     </div>
                     <div className="space-y-2 max-h-[25vh] overflow-auto">
@@ -284,14 +288,14 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
                 <div className="flex-1 min-h-0 flex flex-col">
                     <div className="px-5 py-2 flex items-center justify-between shrink-0">
                         <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                            customModels Preview
+                            {t('proxy.droid_sync.custommodels_preview', "customModels Preview")}
                             <span className="ml-2 font-normal">
-                                {existingCount > 0 && <span className="text-gray-300">{existingCount} existing</span>}
+                                {existingCount > 0 && <span className="text-gray-300">{existingCount} {t('proxy.droid_sync.existing', "existing")}</span>}
                                 {existingCount > 0 && agCount > 0 && <span className="text-gray-200 mx-1">+</span>}
-                                {agCount > 0 && <span className="text-orange-400">{agCount} new</span>}
+                                {agCount > 0 && <span className="text-orange-400">{agCount} {t('proxy.droid_sync.new', "new")}</span>}
                             </span>
                         </span>
-                        <span className="text-[9px] font-mono text-gray-300">{previewModels.length} total</span>
+                        <span className="text-[9px] font-mono text-gray-300">{previewModels.length} {t('proxy.droid_sync.total', "total")}</span>
                     </div>
                     <div className="px-4 pb-3 overflow-auto flex-1">
                         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -315,7 +319,7 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
                         </DndContext>
                         {previewModels.length === 0 && (
                             <div className="text-center text-xs text-gray-400 py-8">
-                                {t('proxy.droid_sync.no_models', { defaultValue: '请在上方选择要添加的模型' })}
+                                {t('proxy.droid_sync.no_models', { defaultValue: 'Please select models above to add' })}
                             </div>
                         )}
                     </div>
@@ -324,7 +328,7 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
                 {/* Footer */}
                 <div className="px-5 py-3 border-t border-gray-100 dark:border-base-200 flex items-center justify-end gap-2 shrink-0">
                     <button className="px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-base-300 transition-colors" onClick={onClose}>
-                        {t('common.cancel', { defaultValue: '取消' })}
+                        {t('common.cancel', { defaultValue: 'Cancel' })}
                     </button>
                     <button
                         className={cn(
@@ -337,7 +341,7 @@ export function DroidSyncModal({ apiKey, getFormattedProxyUrl, onClose, onSyncDo
                         onClick={executeDroidSync}
                     >
                         <RefreshCw size={12} className={syncing ? 'animate-spin' : ''} />
-                        {t('proxy.droid_sync.btn_confirm_sync', { defaultValue: '写入配置' })}
+                        {t('proxy.droid_sync.btn_confirm_sync', { defaultValue: 'Write to Config' })}
                     </button>
                 </div>
             </div>

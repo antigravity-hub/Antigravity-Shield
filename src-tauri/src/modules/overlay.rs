@@ -1,3 +1,6 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, PhysicalPosition, Position};
@@ -54,8 +57,8 @@ pub fn show_overlay_notification(
         let mon_size = mon.size();
         let scale = mon.scale_factor();
 
-        let win_width = (450.0 * scale) as i32;
-        let win_height = (215.0 * scale) as i32;
+        let win_width = (540.0 * scale) as i32;
+        let win_height = (260.0 * scale) as i32;
         let margin_x = (24.0 * scale) as i32;
         let margin_y = (24.0 * scale) as i32;
 
@@ -83,8 +86,8 @@ pub fn show_overlay_notification(
 
     // Ensure dimensions are explicitly synchronized
     let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize {
-        width: 440.0,
-        height: 210.0,
+        width: 540.0,
+        height: 260.0,
     }));
 
     // Reveal and elevate on top

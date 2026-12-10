@@ -1,4 +1,7 @@
-use serde::Serialize;
+﻿// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
+use serde::{Deserialize, Serialize};
 use serde_json;
 use std::collections::HashMap;
 use std::fs;
@@ -26,6 +29,235 @@ fn get_account_lock(account_id: &str) -> Arc<Mutex<()>> {
         .clone()
 }
 
+
+// ============================================================================
+// Two-Stage Re-check: Inference Probe
+// ============================================================================
+
+/// Result returned by `inference_probe` — describes what the inference layer says about the account.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct InferenceProbeResult {
+    /// Overall health verdict
+    pub healthy: bool,
+    /// One of: "ok" | "tos_violation" | "validation_required" | "region_restricted" | "quota_exhausted" | "unknown_error"
+    pub status: String,
+    /// Human-readable explanation
+    pub message: String,
+    /// Raw HTTP status code from the inference layer (None if network error)
+    pub http_status: Option<u16>,
+    /// Extracted appeal / verification URL from the error body, if available
+    pub url: Option<String>,
+}
+
+/// Probe the **inference layer** (generateContent) with a minimal real prompt.
+///
+/// Stage 2 of Re-check: quota API (fetchAvailableModels) always returns 200 even for
+/// TOS-suspended accounts. Only the inference server enforces TOS, region locks, and
+/// verification challenges. We send a 1-word prompt to trigger these without burning quota.
+pub async fn inference_probe(account: &mut Account) -> InferenceProbeResult {
+    use crate::modules::oauth;
+    use crate::modules::quota::create_standard_client;
+
+    let token = match oauth::ensure_fresh_token(&account.token, Some(&account.id)).await {
+        Ok(t) => t,
+        Err(e) => {
+            return InferenceProbeResult {
+                healthy: false,
+                status: "unknown_error".to_string(),
+                message: format!("Token refresh failed: {}", e),
+                http_status: None,
+                url: None,
+            };
+        }
+    };
+
+    let client = create_standard_client(Some(&account.id)).await;
+
+    let project_id = account
+        .project_id
+        .clone()
+        .unwrap_or_else(|| "antigravity-hub".to_string());
+    let timestamp_ms = chrono::Utc::now().timestamp_millis();
+    let random_hex = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let request_id = format!("agent/{}/{}", timestamp_ms, random_hex);
+
+    let payload = serde_json::json!({
+        "project": project_id,
+        "model": "gemini-2.5-flash",
+        "request": {
+            "contents": [{"parts": [{"text": "hi"}], "role": "user"}],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 5}
+        },
+        "userAgent": "antigravity",
+        "requestType": "agent",
+        "requestId": request_id,
+        "enabledCreditTypes": ["GOOGLE_ONE_AI"]
+    });
+
+    let probe_urls = [
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+        "https://cloudcode-pa.googleapis.com/v1internal:generateContent",
+    ];
+
+    let mut last_response = None;
+
+    for url in &probe_urls {
+        match client
+            .post(*url)
+            .bearer_auth(&token.access_token)
+            .header(rquest::header::CONTENT_TYPE, "application/json")
+            .header(rquest::header::USER_AGENT, "antigravity/1.10.4 windows/amd64")
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let body = r.text().await.unwrap_or_default();
+
+                crate::modules::logger::log_info(&format!(
+                    "[InferenceProbe] {} via {} -> HTTP {} | {}",
+                    account.email,
+                    url,
+                    status,
+                    &body.chars().take(120).collect::<String>()
+                ));
+
+                if status == 200 {
+                    return InferenceProbeResult {
+                        healthy: true,
+                        status: "ok".to_string(),
+                        message: "Account is healthy — inference layer responded 200 and generated tokens.".to_string(),
+                        http_status: Some(200),
+                        url: None,
+                    };
+                }
+
+                // If 403 Forbidden (TOS/Validation), this is definitive across all endpoints
+                if status == 403 {
+                    last_response = Some((status, body));
+                    break;
+                }
+
+                last_response = Some((status, body));
+            }
+            Err(e) => {
+                crate::modules::logger::log_warn(&format!(
+                    "[InferenceProbe] Network probe failed on {}: {}",
+                    url, e
+                ));
+            }
+        }
+    }
+
+    let (http_status, body_text) = match last_response {
+        Some(res) => res,
+        None => {
+            return InferenceProbeResult {
+                healthy: false,
+                status: "unknown_error".to_string(),
+                message: "Network error on all inference probe endpoints".to_string(),
+                http_status: None,
+                url: None,
+            };
+        }
+    };
+
+    let body_lower = body_text.to_lowercase();
+
+    // 429 Quota Exhausted is NOT a suspension or policy violation! The account is healthy!
+    if http_status == 429 || body_lower.contains("resource_exhausted") {
+        return InferenceProbeResult {
+            healthy: true,
+            status: "quota_exhausted".to_string(),
+            message: "Inference quota temporarily exhausted for current window (429) — account is healthy and will resume upon quota reset.".to_string(),
+            http_status: Some(http_status),
+            url: None,
+        };
+    }
+
+    // Extract appeal / validation URL from error body
+    let mut extracted_url: Option<String> = None;
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body_text) {
+        if let Some(details) = parsed.pointer("/error/details").and_then(|d| d.as_array()) {
+            'outer: for detail in details {
+                if let Some(meta) = detail.get("metadata") {
+                    for key in &["appeal_url", "validation_url"] {
+                        if let Some(u) = meta.get(key).and_then(|v| v.as_str()) {
+                            extracted_url = Some(u.to_string());
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if extracted_url.is_none() {
+        if let Some(pos) = body_text.find("https://forms.gle/") {
+            let sub = &body_text[pos..];
+            let end = sub
+                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '\\' || c == ',' || c == '}')
+                .unwrap_or(sub.len());
+            extracted_url = Some(sub[..end].to_string());
+        }
+    }
+
+    // Classify the error
+    if is_tos_violation_text(&body_lower) {
+        return InferenceProbeResult {
+            healthy: false,
+            status: "tos_violation".to_string(),
+            message: "Account suspended for TOS violation — appeal required.".to_string(),
+            http_status: Some(http_status),
+            url: extracted_url.or_else(|| Some("https://forms.gle/hGzM9MEUv2azZsrb9".to_string())),
+        };
+    }
+
+    if body_lower.contains("validation_required")
+        || body_lower.contains("verify your account")
+        || body_lower.contains("further action is required")
+    {
+        return InferenceProbeResult {
+            healthy: false,
+            status: "validation_required".to_string(),
+            message: "Account requires Google identity verification.".to_string(),
+            http_status: Some(http_status),
+            url: extracted_url,
+        };
+    }
+
+    if body_lower.contains("location is not supported")
+        || body_lower.contains("user location is not supported")
+        || body_lower.contains("geofenced")
+        || body_lower.contains("3501")
+    {
+        return InferenceProbeResult {
+            healthy: false,
+            status: "region_restricted".to_string(),
+            message: "Account is region-restricted — location not supported by Google AI.".to_string(),
+            http_status: Some(http_status),
+            url: None,
+        };
+    }
+
+    if body_lower.contains("resource_exhausted") {
+        return InferenceProbeResult {
+            healthy: false,
+            status: "quota_exhausted".to_string(),
+            message: "Inference quota exhausted — wait for reset.".to_string(),
+            http_status: Some(http_status),
+            url: None,
+        };
+    }
+
+    InferenceProbeResult {
+        healthy: false,
+        status: "unknown_error".to_string(),
+        message: format!("HTTP {}: {}", http_status, &body_text.chars().take(300).collect::<String>()),
+        http_status: Some(http_status),
+        url: None,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,91 +1008,126 @@ pub fn get_accounts_dir() -> Result<PathBuf, String> {
     Ok(accounts_dir)
 }
 
-/// Load account index from a specific directory (internal helper)
+/// Load account index from a specific directory (internal helper with self-healing .bak support)
 fn load_account_index_in_dir(data_dir: &PathBuf) -> Result<AccountIndex, String> {
     let index_path = data_dir.join(ACCOUNTS_INDEX);
+    let bak_path = index_path.with_extension("bak");
 
-    if !index_path.exists() {
-        crate::modules::logger::log_warn(
-            "Account index file not found, attempting recovery from accounts directory",
-        );
-        let recovered = rebuild_index_from_accounts_in_dir(data_dir)?;
-        try_save_recovered_index(data_dir, &index_path, &recovered, None)?;
-        return Ok(recovered);
-    }
-
-    let raw_content =
-        fs::read(&index_path).map_err(|e| format!("failed_to_read_account_index: {}", e))?;
-
-    // If file is empty, attempt recovery
-    if raw_content.is_empty() {
-        crate::modules::logger::log_warn(
-            "Account index is empty, attempting recovery from accounts directory",
-        );
-        let recovered = rebuild_index_from_accounts_in_dir(data_dir)?;
-        try_save_recovered_index(data_dir, &index_path, &recovered, None)?;
-        return Ok(recovered);
-    }
-
-    // Sanitize content: strip BOM and leading NUL bytes
-    let sanitized = sanitize_index_content(&raw_content);
-
-    // If sanitized content is empty/whitespace, attempt recovery
-    if sanitized.trim().is_empty() {
-        crate::modules::logger::log_warn(
-            "Account index is empty after sanitization, attempting recovery from accounts directory",
-        );
-        let recovered = rebuild_index_from_accounts_in_dir(data_dir)?;
-        try_save_recovered_index(data_dir, &index_path, &recovered, None)?;
-        return Ok(recovered);
-    }
-
-    // Try to parse sanitized content
-    match serde_json::from_str::<AccountIndex>(&sanitized) {
-        Ok(index) => {
-            crate::modules::logger::log_info(&format!(
-                "Successfully loaded index with {} accounts",
-                index.accounts.len()
-            ));
-            Ok(index)
+    let try_parse_index_bytes = |raw: &[u8]| -> Option<AccountIndex> {
+        if raw.is_empty() || raw.iter().take(16).all(|&b| b == 0) {
+            return None;
         }
-        Err(parse_err) => {
-            crate::modules::logger::log_error(&format!(
-                "Failed to parse account index: {}. Attempting recovery from accounts directory",
-                parse_err
-            ));
-            let recovered = rebuild_index_from_accounts_in_dir(data_dir)?;
-            try_save_recovered_index(data_dir, &index_path, &recovered, Some(&raw_content))?;
-            Ok(recovered)
+        let sanitized = sanitize_index_content(raw);
+        if sanitized.trim().is_empty() {
+            return None;
+        }
+        serde_json::from_str::<AccountIndex>(&sanitized).ok()
+    };
+
+    if index_path.exists() {
+        if let Ok(raw_content) = fs::read(&index_path) {
+            if let Some(index) = try_parse_index_bytes(&raw_content) {
+                crate::modules::logger::log_info(&format!(
+                    "Successfully loaded index with {} accounts",
+                    index.accounts.len()
+                ));
+                return Ok(index);
+            }
         }
     }
+
+    // Index file missing or corrupted: check rolling backup accounts.json.bak
+    if bak_path.exists() {
+        if let Ok(bak_content) = fs::read(&bak_path) {
+            if let Some(index) = try_parse_index_bytes(&bak_content) {
+                crate::modules::logger::log_warn(
+                    "🛡️ [Self-Healing] Account index was missing or corrupted, successfully restored from rolling backup accounts.json.bak"
+                );
+                let _ = save_account_index_in_dir(data_dir, &index);
+                return Ok(index);
+            }
+        }
+    }
+
+    // Both main index and .bak failed: fallback to scanning accounts directory
+    crate::modules::logger::log_warn(
+        "Account index and backup unavailable, attempting recovery from accounts directory",
+    );
+    let recovered = rebuild_index_from_accounts_in_dir(data_dir)?;
+    try_save_recovered_index(data_dir, &index_path, &recovered, None)?;
+    Ok(recovered)
 }
 
-/// Save account index to a specific directory (internal helper)
-fn save_account_index_in_dir(data_dir: &PathBuf, index: &AccountIndex) -> Result<(), String> {
-    let index_path = data_dir.join(ACCOUNTS_INDEX);
-    // Use unique temp file name per write to avoid collision
-    let temp_filename = format!("{}.tmp.{}", ACCOUNTS_INDEX, Uuid::new_v4());
-    let temp_path = data_dir.join(&temp_filename);
+/// Safely writes content to a file atomically with crash resilience:
+/// 1. Writes to temporary file
+/// 2. Calls sync_all() (FlushFileBuffers on Windows) to ensure dirty OS cache is committed to disk before rename
+/// 3. Creates a rolling .bak of the destination file if it exists and is valid (> 0 bytes)
+/// 4. Replaces destination atomically using atomic_replace_file (MoveFileExW)
+pub(crate) fn safe_atomic_write_file(target_path: &PathBuf, content: &[u8]) -> Result<(), String> {
+    use std::io::Write;
 
-    let content = serde_json::to_string_pretty(index)
-        .map_err(|e| format!("failed_to_serialize_account_index: {}", e))?;
+    let parent_dir = target_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| "invalid_target_path".to_string())?;
 
-    // Write to temporary file
-    if let Err(e) = fs::write(&temp_path, content) {
-        // Clean up temp file on failure
-        let _ = fs::remove_file(&temp_path);
-        return Err(format!("failed_to_write_temp_index_file: {}", e));
+    let filename = target_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+
+    let temp_filename = format!("{}.tmp.{}", filename, Uuid::new_v4());
+    let temp_path = parent_dir.join(&temp_filename);
+
+    // 1. Write to temp file and flush buffers to physical disk
+    {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&temp_path)
+            .map_err(|e| format!("failed_to_create_temp_file: {}", e))?;
+
+        file.write_all(content)
+            .map_err(|e| {
+                let _ = fs::remove_file(&temp_path);
+                format!("failed_to_write_temp_file: {}", e)
+            })?;
+
+        // CRITICAL FOR CRASH-RESISTANCE: Flush NTFS OS dirty page cache
+        file.sync_all()
+            .map_err(|e| {
+                let _ = fs::remove_file(&temp_path);
+                format!("failed_to_sync_temp_file: {}", e)
+            })?;
     }
 
-    // Atomic rename with platform-specific handling
-    if let Err(e) = atomic_replace_file(&temp_path, &index_path) {
-        // Clean up temp file on failure
+    // 2. Maintain a rolling .bak of the existing good file before replacement
+    if target_path.exists() {
+        if let Ok(meta) = fs::metadata(target_path) {
+            if meta.len() > 0 {
+                let bak_path = target_path.with_extension("bak");
+                let _ = fs::copy(target_path, &bak_path);
+            }
+        }
+    }
+
+    // 3. Atomic rename with platform MoveFileExW
+    if let Err(e) = atomic_replace_file(&temp_path, target_path) {
         let _ = fs::remove_file(&temp_path);
-        return Err(format!("failed_to_replace_index_file: {}", e));
+        return Err(format!("failed_to_replace_file: {}", e));
     }
 
     Ok(())
+}
+
+/// Save account index to a specific directory (internal helper with crash resilience)
+fn save_account_index_in_dir(data_dir: &PathBuf, index: &AccountIndex) -> Result<(), String> {
+    let index_path = data_dir.join(ACCOUNTS_INDEX);
+    let content = serde_json::to_string_pretty(index)
+        .map_err(|e| format!("failed_to_serialize_account_index: {}", e))?;
+
+    safe_atomic_write_file(&index_path, content.as_bytes())
 }
 
 /// Rebuild AccountIndex by scanning accounts/*.json files in specific directory
@@ -927,28 +1194,45 @@ fn rebuild_index_from_accounts_in_dir(data_dir: &PathBuf) -> Result<AccountIndex
     })
 }
 
-/// Load account from a specific path with self-healing support for trailing characters/corrupted suffixes
+/// Load account from a specific path with self-healing support for trailing characters, zero-fill recovery, and rolling .bak fallback
 fn load_account_at_path(account_path: &PathBuf) -> Result<Account, String> {
-    let content = fs::read_to_string(account_path)
-        .map_err(|e| format!("failed_to_read_account_data: {}", e))?;
+    let try_parse_account = |path: &PathBuf| -> Result<Account, String> {
+        let raw = fs::read(path).map_err(|e| format!("failed_to_read_account_data: {}", e))?;
+        if raw.is_empty() || raw.iter().take(16).all(|&b| b == 0) {
+            return Err("file is zero-filled or empty".to_string());
+        }
+        let content = String::from_utf8(raw).map_err(|e| format!("invalid_utf8: {}", e))?;
+        match serde_json::from_str::<Account>(&content) {
+            Ok(account) => Ok(account),
+            Err(e) => {
+                let err_msg = e.to_string();
+                // Self-healing attempt: handle trailing characters / extra closing brackets
+                if err_msg.contains("trailing characters") || err_msg.contains("trailing comma") || err_msg.contains("trailing") {
+                    let mut de = serde_json::Deserializer::from_str(&content);
+                    if let Ok(account) = serde::Deserialize::deserialize(&mut de) {
+                        return Ok(account);
+                    }
+                }
+                Err(format!("failed_to_parse_account_data: {}", err_msg))
+            }
+        }
+    };
 
-    match serde_json::from_str::<Account>(&content) {
+    match try_parse_account(account_path) {
         Ok(account) => Ok(account),
-        Err(e) => {
-            let err_msg = e.to_string();
-            // Self-healing attempt: handle trailing characters / extra closing brackets
-            if err_msg.contains("trailing characters") || err_msg.contains("trailing comma") || err_msg.contains("trailing") {
-                let mut de = serde_json::Deserializer::from_str(&content);
-                if let Ok(account) = serde::Deserialize::deserialize(&mut de) {
+        Err(orig_err) => {
+            let bak_path = account_path.with_extension("bak");
+            if bak_path.exists() {
+                if let Ok(recovered) = try_parse_account(&bak_path) {
                     crate::modules::logger::log_warn(&format!(
-                        "Self-healing account JSON at {:?}: recovered valid account data from trailing characters, saving clean file",
-                        account_path
+                        "🛡️ [Self-Healing] Corrupted account file {:?} ({}). Successfully recovered from .bak backup",
+                        account_path, orig_err
                     ));
-                    let _ = save_account_at_path(account_path, &account);
-                    return Ok(account);
+                    let _ = save_account_at_path(account_path, &recovered);
+                    return Ok(recovered);
                 }
             }
-            Err(format!("failed_to_parse_account_data: {}", err_msg))
+            Err(orig_err)
         }
     }
 }
@@ -1121,33 +1405,15 @@ pub fn load_account(account_id: &str) -> Result<Account, String> {
     load_account_at_path(&account_path)
 }
 
-/// Save account data at specific file path (thread-safe and atomic)
+/// Save account data at specific file path (thread-safe, atomic, and crash-resilient)
 fn save_account_at_path(account_path: &PathBuf, account: &Account) -> Result<(), String> {
     let _lock = get_account_lock(&account.id);
     let _guard = _lock.lock().unwrap();
 
-    let parent_dir = account_path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .ok_or_else(|| "invalid_account_path".to_string())?;
-
-    let temp_filename = format!("{}.tmp.{}", account.id, Uuid::new_v4());
-    let temp_path = parent_dir.join(&temp_filename);
-
     let content = serde_json::to_string_pretty(account)
         .map_err(|e| format!("failed_to_serialize_account_data: {}", e))?;
 
-    if let Err(e) = std::fs::write(&temp_path, content) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(format!("failed_to_write_temp_account_file: {}", e));
-    }
-
-    if let Err(e) = atomic_replace_file(&temp_path, account_path) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(format!("failed_to_replace_account_file: {}", e));
-    }
-
-    Ok(())
+    safe_atomic_write_file(account_path, content.as_bytes())
 }
 
 /// Save account data (thread-safe and atomic)
@@ -1162,40 +1428,25 @@ pub fn list_accounts() -> Result<Vec<Account>, String> {
     let index = load_account_index()?;
     let mut accounts = Vec::new();
 
-    let active_platform = index.active_platform_account_id.as_ref().or_else(|| {
-        if index.current_target_ide.as_deref() == Some("platform") || index.current_target_ide.is_none() {
-            index.current_account_id.as_ref()
-        } else {
-            None
-        }
-    });
-    let active_ide = index.active_ide_account_id.as_ref().or_else(|| {
-        if index.current_target_ide.as_deref() == Some("ide") {
-            index.current_account_id.as_ref()
-        } else {
-            None
-        }
-    });
-    let active_cli = index.active_cli_account_id.as_ref().or_else(|| {
-        if index.current_target_ide.as_deref() == Some("agy") || index.current_target_ide.as_deref() == Some("cli") {
-            index.current_account_id.as_ref()
-        } else {
-            None
-        }
-    });
+    let active_targets = get_active_target_accounts().ok();
+    let active_platform = active_targets.as_ref().and_then(|t| t.platform.clone());
+    let active_ide = active_targets.as_ref().and_then(|t| t.ide.clone());
+    let active_cli = active_targets.as_ref().and_then(|t| t.agy.clone());
 
     for summary in &index.accounts {
         match load_account(&summary.id) {
             Ok(mut account) => {
                 let mut targets = Vec::new();
-                if active_platform == Some(&account.id) {
-                    targets.push("platform".to_string());
-                }
-                if active_ide == Some(&account.id) {
-                    targets.push("ide".to_string());
-                }
-                if active_cli == Some(&account.id) {
-                    targets.push("agy".to_string());
+                if is_account_activeable(&account) {
+                    if active_platform.as_deref() == Some(&account.id) {
+                        targets.push("platform".to_string());
+                    }
+                    if active_ide.as_deref() == Some(&account.id) {
+                        targets.push("ide".to_string());
+                    }
+                    if active_cli.as_deref() == Some(&account.id) {
+                        targets.push("agy".to_string());
+                    }
                 }
                 account.active_targets = targets;
                 accounts.push(account);
@@ -1213,6 +1464,21 @@ pub fn list_accounts() -> Result<Vec<Account>, String> {
     }
 
     Ok(accounts)
+}
+
+/// Find account by email (case-insensitive)
+pub fn find_account_by_email(email: &str) -> Result<Option<Account>, String> {
+    let target = email.trim();
+    if target.is_empty() {
+        return Ok(None);
+    }
+    let index = load_account_index()?;
+    for summary in &index.accounts {
+        if summary.email.eq_ignore_ascii_case(target) {
+            return load_account(&summary.id).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 /// Add account
@@ -1650,12 +1916,21 @@ fn recover_cached_quota_on_rate_limit(
     Some(cached)
 }
 
+pub fn is_tos_violation_text(text: &str) -> bool {
+    text.contains("tos_violation")
+        || text.contains("terms of service")
+        || text.contains("appeal_url")
+        || (text.contains("permission_denied") && text.contains("disabled in this account"))
+}
+
 fn is_validation_required_error(err: &crate::error::AppError) -> bool {
     let text = err.to_string().to_lowercase();
+    if is_tos_violation_text(&text) {
+        return false;
+    }
     text.contains("verify your account")
         || text.contains("further action is required")
         || text.contains("validation_url")
-        || text.contains("appeal_url")
         || text.contains("validation required")
 }
 
@@ -1955,33 +2230,127 @@ pub fn set_current_account_id_with_target(
     save_account_index(&index)
 }
 
+/// Check whether an account is healthy and usable as an active target
+pub fn is_account_activeable(acc: &Account) -> bool {
+    let is_forbidden = acc.quota.as_ref().map(|q| q.is_forbidden).unwrap_or(false);
+    !acc.disabled && !acc.proxy_disabled && !acc.validation_blocked && !is_forbidden
+}
+
+/// Check by account ID whether an account is healthy and usable as an active target
+pub fn is_account_id_activeable(account_id: &str) -> bool {
+    load_account(account_id).map(|a| is_account_activeable(&a)).unwrap_or(false)
+}
+
 /// Get active target accounts for all environments
 pub fn get_active_target_accounts() -> Result<crate::models::ActiveTargetAccounts, String> {
-    let index = load_account_index()?;
+    let mut index = load_account_index()?;
+    let mut dirty = false;
 
-    let platform = index.active_platform_account_id.clone().or_else(|| {
-        if index.current_target_ide.as_deref() == Some("platform") || index.current_target_ide.is_none() {
-            index.current_account_id.clone()
+    // 1. Platform: prioritize dynamic disk detection from Antigravity Platform database or app_storage.json
+    let platform = if let Some(detected_email) = crate::modules::db::detect_active_email(Some("platform")) {
+        if let Some(acc_id) = find_account_id_by_email(&detected_email) {
+            if is_account_id_activeable(&acc_id) {
+                if index.active_platform_account_id.as_deref() != Some(&acc_id) {
+                    index.active_platform_account_id = Some(acc_id.clone());
+                    dirty = true;
+                }
+                Some(acc_id)
+            } else {
+                // Detected account is disabled/suspended: clear active platform binding
+                if index.active_platform_account_id.as_deref() == Some(&acc_id) {
+                    index.active_platform_account_id = None;
+                    dirty = true;
+                }
+                None
+            }
         } else {
+            // Detected an unindexed email on disk: clear previous stale platform account
+            if index.active_platform_account_id.is_some() {
+                index.active_platform_account_id = None;
+                dirty = true;
+            }
             None
         }
-    });
+    } else {
+        index.active_platform_account_id.clone().filter(|id| is_account_id_activeable(id)).or_else(|| {
+            if index.current_target_ide.as_deref() == Some("platform") || index.current_target_ide.is_none() {
+                index.current_account_id.clone().filter(|id| is_account_id_activeable(id))
+            } else {
+                None
+            }
+        })
+    };
 
-    let ide = index.active_ide_account_id.clone().or_else(|| {
-        if index.current_target_ide.as_deref() == Some("ide") {
-            index.current_account_id.clone()
+    // 2. IDE: prioritize live extension heartbeat, then dynamic database detection
+    let detected_ide_email = crate::modules::ide_scanner::get_active_ide_email()
+        .or_else(|| crate::modules::db::detect_active_email(Some("ide")));
+
+    let ide = if let Some(ref detected_email) = detected_ide_email {
+        if let Some(acc_id) = find_account_id_by_email(detected_email) {
+            if is_account_id_activeable(&acc_id) {
+                if index.active_ide_account_id.as_deref() != Some(&acc_id) {
+                    index.active_ide_account_id = Some(acc_id.clone());
+                    dirty = true;
+                }
+                Some(acc_id)
+            } else {
+                // Detected account is disabled/suspended: clear active IDE binding
+                if index.active_ide_account_id.as_deref() == Some(&acc_id) {
+                    index.active_ide_account_id = None;
+                    dirty = true;
+                }
+                None
+            }
         } else {
+            // Detected an unindexed email on disk for IDE: clear stale IDE account
+            if index.active_ide_account_id.is_some() {
+                index.active_ide_account_id = None;
+                dirty = true;
+            }
             None
         }
-    });
+    } else {
+        index.active_ide_account_id.clone().filter(|id| is_account_id_activeable(id)).or_else(|| {
+            if index.current_target_ide.as_deref() == Some("ide") {
+                index.current_account_id.clone().filter(|id| is_account_id_activeable(id))
+            } else {
+                None
+            }
+        })
+    };
 
-    let agy = index.active_cli_account_id.clone().or_else(|| {
+    // 3. CLI (agy)
+    let agy = index.active_cli_account_id.clone().filter(|id| is_account_id_activeable(id)).or_else(|| {
         if index.current_target_ide.as_deref() == Some("agy") || index.current_target_ide.as_deref() == Some("cli") {
-            index.current_account_id.clone()
+            index.current_account_id.clone().filter(|id| is_account_id_activeable(id))
         } else {
             None
         }
     });
+
+    // Clean index if any active targets point to non-activeable accounts
+    if let Some(ref id) = index.active_platform_account_id {
+        if !is_account_id_activeable(id) {
+            index.active_platform_account_id = None;
+            dirty = true;
+        }
+    }
+    if let Some(ref id) = index.active_ide_account_id {
+        if !is_account_id_activeable(id) {
+            index.active_ide_account_id = None;
+            dirty = true;
+        }
+    }
+    if let Some(ref id) = index.active_cli_account_id {
+        if !is_account_id_activeable(id) {
+            index.active_cli_account_id = None;
+            dirty = true;
+        }
+    }
+
+    if dirty {
+        let _ = save_account_index(&index);
+    }
 
     Ok(crate::models::ActiveTargetAccounts {
         platform,
@@ -2052,6 +2421,32 @@ pub fn update_account_quota(account_id: &str, quota: QuotaData) -> Result<(), St
                     account.proxy_disabled_reason = None;
                     account.proxy_disabled_at = None;
                 }
+
+                // [AUTO-RECOVERY] If account was previously marked proxy_disabled due to TOS/403 suspension,
+                // and the quota API call just succeeded without forbidden errors, automatically reinstate it!
+                if account.proxy_disabled
+                    && !q.is_forbidden
+                    && account
+                        .proxy_disabled_reason
+                        .as_ref()
+                        .map_or(false, |r| {
+                            r.contains("TOS Violation")
+                                || r.contains("Terms of Service")
+                                || r.contains("Forbidden")
+                                || r.contains("403")
+                        })
+                {
+                    crate::modules::logger::log_info(&format!(
+                        "[Quota] Account {} successfully recovered from Google suspension! Auto-reinstating proxy.",
+                        account.email
+                    ));
+                    account.proxy_disabled = false;
+                    account.proxy_disabled_reason = None;
+                    account.proxy_disabled_at = None;
+                    account.validation_blocked = false;
+                    account.validation_blocked_reason = None;
+                    account.validation_url = None;
+                }
             }
         }
     }
@@ -2080,11 +2475,13 @@ pub fn update_account_quota(account_id: &str, quota: QuotaData) -> Result<(), St
     // Save account first
     save_account(&account)?;
 
-    // [FIX] 同时更新索引文件中的摘要信息，确保列表页图标即时刷新
+    // [FIX] 同时update索引文件中的摘要info，确保列表页图标即时刷新
     {
         if let Ok(mut index) = load_account_index() {
             if let Some(summary) = index.accounts.iter_mut().find(|a| a.id == account_id) {
                 summary.protected_models = account.protected_models.clone();
+                summary.proxy_disabled = account.proxy_disabled;
+                summary.validation_blocked = account.validation_blocked;
                 let _ = save_account_index(&index);
             }
         }
@@ -2179,19 +2576,31 @@ pub fn toggle_proxy_status(
     let mut index = load_account_index()?;
     if let Some(summary) = index.accounts.iter_mut().find(|a| a.id == account_id) {
         summary.proxy_disabled = !enable;
-        save_account_index(&index)?;
     }
+    if !enable {
+        if index.active_platform_account_id.as_deref() == Some(account_id) {
+            index.active_platform_account_id = None;
+        }
+        if index.active_ide_account_id.as_deref() == Some(account_id) {
+            index.active_ide_account_id = None;
+        }
+        if index.active_cli_account_id.as_deref() == Some(account_id) {
+            index.active_cli_account_id = None;
+        }
+    }
+    save_account_index(&index)?;
 
     Ok(())
 }
 
 /// Find account ID by email (from index)
 pub fn find_account_id_by_email(email: &str) -> Option<String> {
+    let clean = email.trim();
     load_account_index()
         .ok()?
         .accounts
         .into_iter()
-        .find(|a| a.email == email)
+        .find(|a| a.email.eq_ignore_ascii_case(clean))
         .map(|a| a.id)
 }
 
@@ -2229,8 +2638,17 @@ pub fn mark_account_forbidden(account_id: &str, reason: &str) -> Result<(), Stri
     let mut index = load_account_index()?;
     if let Some(summary) = index.accounts.iter_mut().find(|a| a.id == account_id) {
         summary.proxy_disabled = true;
-        save_account_index(&index)?;
     }
+    if index.active_platform_account_id.as_deref() == Some(account_id) {
+        index.active_platform_account_id = None;
+    }
+    if index.active_ide_account_id.as_deref() == Some(account_id) {
+        index.active_ide_account_id = None;
+    }
+    if index.active_cli_account_id.as_deref() == Some(account_id) {
+        index.active_cli_account_id = None;
+    }
+    save_account_index(&index)?;
 
     // 4. Notify frontend to refresh account list
     crate::modules::log_bridge::emit_accounts_refreshed();
@@ -2518,8 +2936,37 @@ pub async fn fetch_quota_with_retry(account: &mut Account) -> crate::error::AppR
             Ok(q)
         }
         Err(e) => {
-            if is_validation_required_error(&e) {
-                mark_validation_blocked(account, &e.to_string());
+            let err_str = e.to_string();
+            let lower = err_str.to_lowercase();
+            if is_tos_violation_text(&lower) {
+                crate::modules::logger::log_warn(&format!(
+                    "🛑 [{}] TOS violation confirmed. Marking as policy violation and clearing validation_blocked flag.",
+                    account.email
+                ));
+                account.validation_blocked = false;
+                account.validation_blocked_reason = None;
+                account.validation_blocked_until = None;
+                account.proxy_disabled = true;
+                account.proxy_disabled_reason = Some(format!("TOS Violation: {}", err_str));
+                account.proxy_disabled_at = Some(chrono::Utc::now().timestamp());
+
+                // Extract direct Google appeal URL (forms.gle) or default official appeal form
+                if let Some(pos) = err_str.find("https://forms.gle/") {
+                    let sub = &err_str[pos..];
+                    let end = sub.find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '\\' || c == ',' || c == '}')
+                        .unwrap_or(sub.len());
+                    account.validation_url = Some(sub[..end].to_string());
+                } else if account.validation_url.is_none() {
+                    account.validation_url = Some("https://forms.gle/hGzM9MEUv2azZsrb9".to_string());
+                }
+
+                if let Some(ref mut q) = account.quota {
+                    q.is_forbidden = true;
+                    q.forbidden_reason = Some(err_str.clone());
+                }
+                let _ = save_account(account);
+            } else if is_validation_required_error(&e) {
+                mark_validation_blocked(account, &err_str);
             }
             if let Some(cached) = recover_cached_quota_on_rate_limit(account, &e) {
                 modules::logger::log_warn(&format!(
@@ -2544,10 +2991,11 @@ pub struct RefreshStats {
 /// Core logic to batch refresh all account quotas (decoupled from Tauri status)
 pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
     use futures::future::join_all;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use tokio::sync::Semaphore;
 
-    const MAX_CONCURRENT: usize = 5;
+    const MAX_CONCURRENT: usize = 2;
     let start = std::time::Instant::now();
 
     crate::modules::logger::log_info(&format!(
@@ -2557,14 +3005,12 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
     let accounts = list_accounts()?;
 
     let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT));
+    let consecutive_forbidden = Arc::new(AtomicUsize::new(0));
+    let abort_flag = Arc::new(AtomicBool::new(false));
 
     let tasks: Vec<_> = accounts
         .into_iter()
         .filter(|account| {
-            // [MOD] Now we allow refreshing disabled and proxy_disabled accounts
-            // to support forced re-sync from UI.
-            // Only strictly skip forbidden accounts if necessary, but even those
-            // might want a retry to see if they are unbanned.
             if let Some(ref q) = account.quota {
                 if q.is_forbidden {
                     crate::modules::logger::log_info(&format!(
@@ -2574,17 +3020,40 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
                     return false;
                 }
             }
+            if account.validation_blocked {
+                crate::modules::logger::log_info(&format!(
+                    "  - Skipping {} (Validation Blocked)",
+                    account.email
+                ));
+                return false;
+            }
             true
         })
-        .map(|mut account| {
+        .enumerate()
+        .map(|(idx, mut account)| {
             let email = account.email.clone();
             let account_id = account.id.clone();
             let permit = semaphore.clone();
+            let consecutive_forbidden = consecutive_forbidden.clone();
+            let abort_flag = abort_flag.clone();
             async move {
+                if abort_flag.load(Ordering::Relaxed) {
+                    let msg = format!("Account {}: Skipped due to circuit breaker trip", email);
+                    return Err(msg);
+                }
+                // Stagger starts to prevent immediate burst spikes
+                if idx > 0 {
+                    tokio::time::sleep(tokio::time::Duration::from_millis((idx as u64) * 500)).await;
+                }
                 let _guard = permit.acquire().await.unwrap();
+                if abort_flag.load(Ordering::Relaxed) {
+                    let msg = format!("Account {}: Skipped due to circuit breaker trip", email);
+                    return Err(msg);
+                }
                 crate::modules::logger::log_info(&format!("  - Processing {}", email));
                 match fetch_quota_with_retry(&mut account).await {
                     Ok(quota) => {
+                        consecutive_forbidden.store(0, Ordering::Relaxed);
                         if let Err(e) = update_account_quota(&account_id, quota) {
                             let msg = format!("Account {}: Save quota failed - {}", email, e);
                             crate::modules::logger::log_error(&msg);
@@ -2595,6 +3064,21 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
                         }
                     }
                     Err(e) => {
+                        let err_str = e.to_string();
+                        if err_str.contains("403")
+                            || err_str.contains("Forbidden")
+                            || err_str.contains("VALIDATION_REQUIRED")
+                        {
+                            let count = consecutive_forbidden.fetch_add(1, Ordering::Relaxed) + 1;
+                            if count >= 2 {
+                                crate::modules::logger::log_error(&format!(
+                                    "🚨 Circuit breaker triggered! Multiple 403 Forbidden errors during batch refresh. Halting remaining accounts to prevent IP rate-limiting."
+                                ));
+                                abort_flag.store(true, Ordering::Relaxed);
+                            }
+                        } else {
+                            consecutive_forbidden.store(0, Ordering::Relaxed);
+                        }
                         let msg = format!("Account {}: Fetch quota failed - {}", email, e);
                         crate::modules::logger::log_error(&msg);
                         Err(msg)
@@ -2623,8 +3107,9 @@ pub async fn refresh_all_quotas_logic() -> Result<RefreshStats, String> {
 
     let elapsed = start.elapsed();
     crate::modules::logger::log_info(&format!(
-        "Batch refresh completed: {} success, {} failed, took: {}ms",
+        "Batch refresh completed: {}/{} success, {} failed, took: {}ms",
         success,
+        total,
         failed,
         elapsed.as_millis()
     ));
@@ -2667,15 +3152,15 @@ pub async fn check_and_trigger_warmup_for_recovered_models() {
 
     for account in accounts {
         // Skip disabled accounts
-        if account.disabled || account.proxy_disabled {
+        if account.disabled || account.proxy_disabled || account.validation_blocked {
             continue;
         }
 
-        // Trigger warmup check for this account
+        // Trigger warmup check for this account with 2s cooldown between accounts
         crate::modules::scheduler::trigger_warmup_for_account(&account).await;
+        tokio::time::sleep(tokio::time::Duration::from_millis(2000)).await;
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

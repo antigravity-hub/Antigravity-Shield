@@ -1,9 +1,13 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 
 import { useEffect } from 'react';
 import { useConfigStore } from '../../stores/useConfigStore';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-
 import { isLinux } from '../../utils/env';
+import { getAccentColor, DEFAULT_ACCENT_COLOR } from '../../constants/accents';
 
 export default function ThemeManager() {
     const { config, loadConfig } = useConfigStore();
@@ -28,13 +32,33 @@ export default function ThemeManager() {
         init();
     }, [loadConfig]);
 
-    // Apply theme when config changes
+    // Apply accent color CSS variables when config changes
     useEffect(() => {
-        if (!config) return;
+        const accentId = config?.accent_color || localStorage.getItem('antigravity_accent_color') || DEFAULT_ACCENT_COLOR;
+        const accent = getAccentColor(accentId);
+        const root = document.documentElement;
 
-        const applyTheme = async (theme: string) => {
+        root.style.setProperty('--color-accent', accent.cssVars.accent);
+        root.style.setProperty('--color-accent-rgb', accent.cssVars.accentRgb);
+        root.style.setProperty('--color-accent-glow', accent.cssVars.accentGlow);
+        root.style.setProperty('--color-accent-hover', accent.cssVars.accentHover);
+        root.style.setProperty('--color-primary-btn', accent.cssVars.primaryButton);
+        root.style.setProperty('--color-primary-btn-hover', accent.cssVars.primaryButtonHover);
+        root.style.setProperty('--color-badge-bg', accent.cssVars.badgeBg);
+        root.style.setProperty('--color-badge-text', accent.cssVars.badgeText);
+        root.style.setProperty('--color-badge-border', accent.cssVars.badgeBorder);
+        root.style.setProperty('--color-accent-secondary', accent.secondaryHex);
+        root.style.setProperty('--color-accent-light-text', accent.lightTextHex);
+        root.setAttribute('data-accent', accent.id);
+    }, [config?.accent_color]);
+
+    // Apply theme when config changes or fallback on early mount
+    useEffect(() => {
+        const activeTheme = config?.theme || localStorage.getItem('app-theme-preference') || 'dark';
+
+        const applyTheme = async (t: string) => {
             const root = document.documentElement;
-            const isDark = theme === 'dark';
+            const isDark = t === 'dark';
 
             // Set Tauri window background color
             // Skip on Linux due to crash with transparent windows + softbuffer
@@ -42,7 +66,7 @@ export default function ThemeManager() {
                 if (!isLinux() && (window as any).__TAURI_INTERNALS__) {
                     const win = getCurrentWindow();
                     if (win.label === 'main') {
-                        const bgColor = isDark ? '#1d232a' : '#FAFBFC';
+                        const bgColor = isDark ? '#060807' : '#FAFBFC';
                         // Don't await this, let it happen in background to avoid blocking React render
                         win.setBackgroundColor(bgColor).catch(e =>
                             console.error('Failed to set window background color:', e)
@@ -50,7 +74,7 @@ export default function ThemeManager() {
 
                         // Sync Windows title bar theme (for minimize/maximize/close button colors)
                         const { invoke } = await import('@tauri-apps/api/core');
-                        invoke('set_window_theme', { theme }).catch(() => {
+                        invoke('set_window_theme', { theme: t }).catch(() => {
                             // Ignore errors on non-Windows platforms
                         });
                     }
@@ -60,10 +84,10 @@ export default function ThemeManager() {
             }
 
             // Set DaisyUI theme
-            root.setAttribute('data-theme', theme);
+            root.setAttribute('data-theme', isDark ? 'dark' : 'light');
 
             // Set inline style for immediate visual feedback
-            root.style.backgroundColor = isDark ? '#1d232a' : '#FAFBFC';
+            root.style.backgroundColor = isDark ? '#060807' : '#FAFBFC';
 
             // Set Tailwind dark mode class
             if (isDark) {
@@ -73,12 +97,10 @@ export default function ThemeManager() {
             }
         };
 
-        const theme = config.theme || 'system';
-
         // Sync to localStorage for early boot check
-        localStorage.setItem('app-theme-preference', theme);
+        localStorage.setItem('app-theme-preference', activeTheme);
 
-        if (theme === 'system') {
+        if (activeTheme === 'system') {
             const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
             const handleSystemChange = (e: MediaQueryListEvent | MediaQueryList) => {
@@ -93,7 +115,7 @@ export default function ThemeManager() {
             mediaQuery.addEventListener('change', handleSystemChange);
             return () => mediaQuery.removeEventListener('change', handleSystemChange);
         } else {
-            applyTheme(theme);
+            applyTheme(activeTheme);
         }
     }, [config?.theme]);
 

@@ -1,10 +1,13 @@
+// Antigravity Shield — AI Proxy & Fleet Management Engine
+// Repository: https://github.com/antigravity-hub/Antigravity-Shield
+
 use crate::models::QuotaData;
 use crate::modules::config;
 use rquest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-// Quota API endpoints (Primary Antigravity IDE endpoint, fallback to standard Cloud Code)
+// Quota API endpoints (Official Google Cloud Code production API, daily prioritized for consumer tokens)
 const QUOTA_API_ENDPOINTS: [&str; 2] = [
     "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
     "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
@@ -77,7 +80,7 @@ pub fn calculate_safe_percentage(remaining_fraction: f64) -> i32 {
     }
 }
 
-// ---- retrieveUserQuotaSummary 响应反序列化结构 ----
+// ---- retrieveUserQuotaSummary response反序列化结构 ----
 
 #[derive(Debug, Deserialize)]
 struct QuotaSummaryResponse {
@@ -141,7 +144,7 @@ struct Tier {
 }
 
 /// Get shared HTTP Client (15s timeout) for pure info fetching (No JA3)
-async fn create_standard_client(account_id: Option<&str>) -> rquest::Client {
+pub(crate) async fn create_standard_client(account_id: Option<&str>) -> rquest::Client {
     if let Some(pool) = crate::proxy::proxy_pool::get_global_proxy_pool() {
         pool.get_effective_standard_client(account_id, 15).await
     } else {
@@ -161,6 +164,28 @@ async fn create_long_standard_client(account_id: Option<&str>) -> rquest::Client
 
 const CLOUD_CODE_BASE_URL: &str = "https://daily-cloudcode-pa.googleapis.com";
 
+pub fn get_quota_device_headers(account_id: Option<&str>) -> rquest::header::HeaderMap {
+    if let Some(id) = account_id {
+        if let Ok(acc) = crate::modules::account::load_account(id) {
+            return crate::modules::device::get_account_device_headers(&acc);
+        }
+    }
+    let mut headers = rquest::header::HeaderMap::new();
+    if let Ok(cname) = rquest::header::HeaderValue::from_str("antigravity") {
+        headers.insert("x-client-name", cname);
+    }
+    if let Ok(ver) = rquest::header::HeaderValue::from_str(&crate::constants::CURRENT_VERSION) {
+        headers.insert("x-client-version", ver);
+    }
+    if let Some(id) = account_id {
+        let mid = crate::modules::device::derive_account_machine_id(id);
+        if let Ok(m) = rquest::header::HeaderValue::from_str(&mid) {
+            headers.insert("x-machine-id", m);
+        }
+    }
+    headers
+}
+
 /// Fetch project ID and subscription tier
 async fn fetch_project_id(
     access_token: &str,
@@ -179,8 +204,9 @@ async fn fetch_project_id(
         .header(rquest::header::CONTENT_TYPE, "application/json")
         .header(
             rquest::header::USER_AGENT,
-            crate::constants::NATIVE_OAUTH_USER_AGENT.as_str(),
+            crate::constants::UPSTREAM_HUB_USER_AGENT.as_str(),
         )
+        .headers(get_quota_device_headers(account_id))
         .json(&meta)
         .send()
         .await;
@@ -191,15 +217,66 @@ async fn fetch_project_id(
                 if let Ok(data) = res.json::<LoadProjectResponse>().await {
                     let project_id = data.project_id.clone();
 
-                    // Core logic: Multi-level fallback for tier extraction
-                    // 1. Paid Tier (Google One AI Premium etc.)
-                    // 2. Current Tier (If not ineligible)
-                    // 3. Allowed Tiers (Restricted/Default proxy access)
-                    let mut subscription_tier = data
-                        .paid_tier
-                        .as_ref()
-                        .and_then(|t| t.name.clone())
-                        .or_else(|| data.paid_tier.as_ref().and_then(|t| t.id.clone()));
+                    // Accurate Tier Classification based on Google API semantics:
+                    // `currentTier` is the active operating subscription plan of the user.
+                    // `paidTier` represents available upgrade plans (e.g. Google AI Pro/Ultra).
+                    let mut subscription_tier = None;
+
+                    // Check `paid_tier` first: Google now returns `currentTier: free-tier` alongside
+                    // `paidTier: g1-pro-tier` (or `ultra`) for active Pro/Trial/Family subscribers.
+                    if let Some(ref paid) = data.paid_tier {
+                        let pid = paid.id.as_deref().unwrap_or("").to_lowercase();
+                        let pname = paid.name.as_deref().unwrap_or("").to_lowercase();
+                        if pid.contains("ultra") {
+                            subscription_tier = Some("Google AI Ultra".to_string());
+                        } else if pid == "g1-pro-tier" || pid.contains("pro") {
+                            if pname.contains("trial") {
+                                subscription_tier = Some("Google AI Pro (Trial)".to_string());
+                            } else {
+                                subscription_tier = Some("Google AI Pro".to_string());
+                            }
+                        }
+                    }
+
+                    if subscription_tier.is_none() {
+                        if let Some(ref current) = data.current_tier {
+                            let cid = current.id.as_deref().unwrap_or("").to_lowercase();
+                            if cid == "free-tier" {
+                                subscription_tier = Some("Google AI Free".to_string());
+                            } else if cid.contains("ultra") {
+                                subscription_tier = Some("Google AI Ultra".to_string());
+                            } else if cid == "g1-pro-tier" {
+                                subscription_tier = Some("Google AI Pro".to_string());
+                            } else if cid.contains("enterprise") || cid.contains("standard") {
+                                subscription_tier = Some("Google Cloud Enterprise".to_string());
+                            } else if let Some(ref name) = current.name {
+                                subscription_tier = Some(name.clone());
+                            }
+                        }
+                    }
+
+                    // Check if ineligible tiers indicate License #3501 or region restriction
+                    let mut has_license_3501_ineligible = false;
+                    if let Some(ref ineligibles) = data.ineligible_tiers {
+                        if !ineligibles.is_empty() {
+                            for it in ineligibles {
+                                if let Some(ref code) = it.reason_code {
+                                    let c = code.to_uppercase();
+                                    if c.contains("3501") || c.contains("LOCATION") || c.contains("REGION") || c.contains("COUNTRY") || c.contains("GEOFENCE") {
+                                        has_license_3501_ineligible = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if subscription_tier.is_none() && ineligibles.len() > 0 {
+                                has_license_3501_ineligible = true;
+                            }
+                        }
+                    }
+
+                    if has_license_3501_ineligible {
+                        subscription_tier = Some("Restricted (License #3501)".to_string());
+                    }
 
                     let is_ineligible = data.ineligible_tiers.is_some()
                         && !data.ineligible_tiers.as_ref().unwrap().is_empty();
@@ -207,21 +284,18 @@ async fn fetch_project_id(
                     if subscription_tier.is_none() {
                         if !is_ineligible {
                             subscription_tier = data
-                                .current_tier
+                                .paid_tier
                                 .as_ref()
                                 .and_then(|t| t.name.clone())
-                                .or_else(|| data.current_tier.as_ref().and_then(|t| t.id.clone()));
-                        } else {
-                            // If account is marked as INELIGIBLE, drop to allowedTiers and extract default
-                            if let Some(mut allowed) = data.allowed_tiers {
-                                if let Some(default_tier) =
-                                    allowed.iter_mut().find(|t| t.is_default == Some(true))
-                                {
-                                    if let Some(name) = &default_tier.name {
-                                        subscription_tier = Some(format!("{} (Restricted)", name));
-                                    } else if let Some(id) = &default_tier.id {
-                                        subscription_tier = Some(format!("{} (Restricted)", id));
-                                    }
+                                .or_else(|| data.paid_tier.as_ref().and_then(|t| t.id.clone()));
+                        } else if let Some(mut allowed) = data.allowed_tiers {
+                            if let Some(default_tier) =
+                                allowed.iter_mut().find(|t| t.is_default == Some(true))
+                            {
+                                if let Some(name) = &default_tier.name {
+                                    subscription_tier = Some(format!("{} (Restricted)", name));
+                                } else if let Some(id) = &default_tier.id {
+                                    subscription_tier = Some(format!("{} (Restricted)", id));
                                 }
                             }
                         }
@@ -273,12 +347,54 @@ pub async fn fetch_quota_with_cache(
 ) -> crate::error::AppResult<(QuotaData, Option<String>)> {
     use crate::error::AppError;
 
-    // Optimization: Skip loadCodeAssist call if project_id is cached to save API quota
-    let (project_id, subscription_tier) = if let Some(pid) = cached_project_id {
-        (Some(pid.to_string()), None)
+    // Load existing account record if available to preserve subscription tier and check restriction flags
+    let mut existing_tier: Option<String> = None;
+    let mut is_restricted_account = false;
+    if let Some(acc_id) = account_id {
+        if let Ok(existing_acc) = crate::modules::account::load_account(acc_id) {
+            if let Some(ref q) = existing_acc.quota {
+                existing_tier = q.subscription_tier.clone();
+            }
+            let check_restricted = |r: &str| {
+                let lr = r.to_lowercase();
+                lr.contains("3501")
+                    || lr.contains("valid license")
+                    || lr.contains("location is not supported")
+                    || lr.contains("user location is not supported")
+                    || lr.contains("geofenced")
+                    || lr.contains("region restricted")
+            };
+            if let Some(ref r) = existing_acc.disabled_reason {
+                if check_restricted(r) {
+                    is_restricted_account = true;
+                }
+            }
+            if let Some(ref r) = existing_acc.proxy_disabled_reason {
+                if check_restricted(r) {
+                    is_restricted_account = true;
+                }
+            }
+        }
+    }
+
+    // Optimization: Skip loadCodeAssist call if project_id is cached AND tier is already Pro/Ultra,
+    // otherwise re-check loadCodeAssist so Free/Trial upgrades or paidTier changes are detected.
+    let should_recheck_tier = existing_tier.is_none()
+        || existing_tier.as_deref() == Some("Google AI Free");
+    let (project_id, mut subscription_tier) = if let Some(pid) = cached_project_id {
+        if should_recheck_tier {
+            let (fresh_pid, fresh_tier) = fetch_project_id(access_token, email, account_id).await;
+            (fresh_pid.or_else(|| Some(pid.to_string())), fresh_tier.or_else(|| existing_tier.clone()))
+        } else {
+            (Some(pid.to_string()), existing_tier.clone())
+        }
     } else {
         fetch_project_id(access_token, email, account_id).await
     };
+
+    if subscription_tier.is_none() && existing_tier.is_some() {
+        subscription_tier = existing_tier;
+    }
 
     // We keep project_id to store in the DB, but we NO LONGER force inject it into payload if it's absent
 
@@ -303,8 +419,9 @@ pub async fn fetch_quota_with_cache(
                 .bearer_auth(access_token)
                 .header(
                     rquest::header::USER_AGENT,
-                    crate::constants::NATIVE_OAUTH_USER_AGENT.as_str(),
+                    crate::constants::UPSTREAM_HUB_USER_AGENT.as_str(),
                 )
+                .headers(get_quota_device_headers(account_id))
                 .json(&current_payload)
                 .send()
                 .await
@@ -314,7 +431,7 @@ pub async fn fetch_quota_with_cache(
                     if let Err(_) = response.error_for_status_ref() {
                         let status = response.status();
 
-                        // [FIX] 403 Forbidden 处理：如果是带有 project_id 的请求，尝试剥离后重试
+                        // [FIX] 403 Forbidden handle：if is带有 project_id 的request，尝试剥离后retry
                         if status == rquest::StatusCode::FORBIDDEN {
                             if current_payload.get("project").is_some() && !retry_without_project {
                                 crate::modules::logger::log_warn(&format!(
@@ -325,7 +442,7 @@ pub async fn fetch_quota_with_cache(
                                 continue;
                             }
 
-                            // [HARDENED M1] 隔离配额查询 403 错误：记录瞬时告警，严禁标记账号为 is_forbidden (Issue #2209, #3074)
+                            // [HARDENED M1] 隔离quota查询 403 error：记录瞬时告警，严禁标记account为 is_forbidden (Issue #2209, #3074)
                             let text = response.text().await.unwrap_or_default();
 
                             // Check for Google account verification requirement (VALIDATION_REQUIRED)
@@ -373,6 +490,28 @@ pub async fn fetch_quota_with_cache(
                         }
 
                         let text = response.text().await.unwrap_or_default();
+
+                        // Handle Google Baseline Quota Lockout (429 RESOURCE_EXHAUSTED) gracefully
+                        if status == rquest::StatusCode::TOO_MANY_REQUESTS && text.contains("RESOURCE_EXHAUSTED") {
+                            crate::modules::logger::log_warn(&format!(
+                                "⚠️ [Quota] Account {} hit 429 RESOURCE_EXHAUSTED (Baseline quota reached). Marking models as depleted.",
+                                email
+                            ));
+                            let now = chrono::Utc::now();
+                            let reset_time = (now + chrono::Duration::hours(4)).to_rfc3339();
+                            if let Some(acc_id) = account_id {
+                                if let Ok(existing_acc) = crate::modules::account::load_account(acc_id) {
+                                    if let Some(mut old_q) = existing_acc.quota {
+                                        for m in old_q.models.iter_mut() {
+                                            m.percentage = 0;
+                                            m.reset_time = reset_time.clone();
+                                        }
+                                        old_q.last_updated = now.timestamp();
+                                        return Ok((old_q, None));
+                                    }
+                                }
+                            }
+                        }
 
                         // 429/5xx: fallback to next endpoint
                         if has_next
@@ -454,17 +593,14 @@ pub async fn fetch_quota_with_cache(
                         }
                     }
 
-                    // Set subscription tier
-                    quota_data.subscription_tier = subscription_tier.clone();
-
                     // Best-effort: fetch grouped quota summary (weekly + 5h windows).
                     // Failure here must not block the primary quota result.
                     quota_data.quota_groups =
                         fetch_quota_summary(access_token, email, project_id.as_deref(), account_id)
                             .await;
 
-                    // If quota_groups contains 5h bucket with exhausted quota (e.g. remainingFraction == 0.0),
-                    // sync and enforce this on corresponding models so they reflect the real 5h lockout!
+                    // If quota_groups contains 5h or weekly bucket with exhausted quota (e.g. remainingFraction == 0.0),
+                    // sync and enforce this on corresponding models so they reflect the real lockout!
                     if let Some(ref groups) = quota_data.quota_groups {
                         for group in groups {
                             let g_name = group.display_name.to_lowercase();
@@ -479,7 +615,7 @@ pub async fn fetch_quota_with_cache(
                                 let is_weekly = b_win.contains("week") || b_id.contains("week") || b_disp.contains("week") || b_win.contains("168") || b_id.contains("168") || b_win.contains("7d") || b_id.contains("7d");
                                 let is_5h = !is_weekly && (b_win.contains("5h") || b_id.contains("5h") || b_disp.contains("5h") || b_win.contains("5 hour") || b_disp.contains("5 hour") || b_id.contains("5 hour") || b_win.contains("five") || b_id.contains("five") || b_win.contains("18000") || b_id.contains("18000") || b_win.contains("hour") || b_id.contains("hour") || b_disp.contains("hour"));
 
-                                if is_5h {
+                                if is_5h || is_weekly {
                                     let group_pct = calculate_safe_percentage(bucket.remaining_fraction);
                                     for model in &mut quota_data.models {
                                         let m_name = model.name.to_lowercase();
@@ -492,11 +628,24 @@ pub async fn fetch_quota_with_cache(
                                         };
 
                                         if matches_group {
-                                            if group_pct < model.percentage {
-                                                model.percentage = group_pct;
-                                            }
-                                            if !bucket.reset_time.is_empty() && (model.percentage == 0 || model.reset_time.is_empty()) {
-                                                model.reset_time = bucket.reset_time.clone();
+                                            let prev_pct = model.percentage;
+                                            let prev_reset = model.reset_time.clone();
+                                            model.percentage = model.percentage.min(group_pct);
+                                            if !bucket.reset_time.is_empty() {
+                                                // If this bucket (e.g. weekly) lowered the displayed percentage,
+                                                // sync reset_time to the limiting bucket so weekly % isn't paired with 5h timer.
+                                                if group_pct < prev_pct
+                                                    || model.percentage == 0
+                                                    || prev_reset.is_empty()
+                                                {
+                                                    if model.percentage == 0 {
+                                                        if prev_pct > 0 || prev_reset.is_empty() || (is_weekly && group_pct == 0) {
+                                                            model.reset_time = bucket.reset_time.clone();
+                                                        }
+                                                    } else {
+                                                        model.reset_time = bucket.reset_time.clone();
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -504,6 +653,71 @@ pub async fn fetch_quota_with_cache(
                             }
                         }
                     }
+
+                    // Register discovered models into global DynamicModelRegistry
+                    // MUST run AFTER group buckets (5h and weekly) are applied so proxy model registry receives accurate capped percentages!
+                    if let Some(acc_id) = account_id {
+                        let mut discovered = Vec::new();
+                        for mq in &quota_data.models {
+                            let (family, version_rank) =
+                                crate::proxy::common::model_registry::ModelFamily::classify(&mq.name);
+                            discovered.push(crate::proxy::common::model_registry::DiscoveredModel {
+                                id: mq.name.clone(),
+                                display_name: mq.display_name.clone(),
+                                supports_images: mq.supports_images.unwrap_or(false),
+                                supports_thinking: mq.supports_thinking.unwrap_or(false),
+                                thinking_budget: mq.thinking_budget,
+                                recommended: mq.recommended.unwrap_or(false),
+                                max_tokens: mq.max_tokens,
+                                max_output_tokens: mq.max_output_tokens,
+                                remaining_percentage: mq.percentage,
+                                reset_time: mq.reset_time.clone(),
+                                family,
+                                version_rank,
+                            });
+                        }
+                        crate::proxy::common::model_registry::DynamicModelRegistry::global()
+                            .register_account_models(
+                                acc_id,
+                                discovered,
+                                quota_data.model_forwarding_rules.clone(),
+                            );
+                    }
+
+                    // Ground Truth Tier validation:
+                    // If account encounters license error #3501 or region restriction, set tier to "Restricted (License #3501)"
+                    if is_restricted_account || subscription_tier.as_deref() == Some("Restricted (License #3501)") {
+                        subscription_tier = Some("Restricted (License #3501)".to_string());
+                    } else {
+                        let has_active_3p = quota_data.models.iter().any(|m| {
+                            (m.name.starts_with("claude") || m.name.starts_with("gpt")) && m.percentage > 0
+                        });
+                        let has_any_3p = quota_data.models.iter().any(|m| {
+                            m.name.starts_with("claude") || m.name.starts_with("gpt")
+                        });
+                        let has_only_flash = !quota_data.models.is_empty() && quota_data.models.iter().all(|m| {
+                            !m.name.starts_with("claude") && !m.name.starts_with("gpt") && (m.name.contains("flash") || !m.name.contains("pro"))
+                        });
+
+                        if has_active_3p {
+                            // If fetchAvailableModels returns active quota for 3p models, account is Pro
+                            if subscription_tier.as_deref().unwrap_or("").is_empty()
+                                || subscription_tier.as_deref() == Some("Google AI Free")
+                                || subscription_tier.as_deref() == Some("Google AI Pro (Trial)")
+                            {
+                                subscription_tier = Some("Google AI Pro".to_string());
+                            }
+                        } else if (has_only_flash || !has_any_3p)
+                            && !subscription_tier.as_deref().unwrap_or("").starts_with("Google AI Pro")
+                            && subscription_tier.as_deref() != Some("Google AI Ultra")
+                        {
+                            // Only downgrade to Google AI Free if loadCodeAssist did NOT already confirm Pro/Ultra
+                            subscription_tier = Some("Google AI Free".to_string());
+                        }
+                    }
+
+                    // Set finalized subscription tier
+                    quota_data.subscription_tier = subscription_tier.clone();
 
                     return Ok((quota_data, project_id.clone()));
                 }
@@ -550,8 +764,9 @@ async fn fetch_quota_summary(
             .bearer_auth(access_token)
             .header(
                 rquest::header::USER_AGENT,
-                crate::constants::NATIVE_OAUTH_USER_AGENT.as_str(),
+                crate::constants::UPSTREAM_HUB_USER_AGENT.as_str(),
             )
+            .headers(get_quota_device_headers(account_id))
             .json(&payload)
             .send()
             .await;
@@ -600,7 +815,7 @@ async fn fetch_quota_summary(
                         "QuotaSummary API {} returned {}, trying next endpoint",
                         ep_url, status
                     ));
-                    // 4xx (非 429) 通常所有端点行为一致,直接退出避免无谓重试
+                    // 4xx (非 429) 通常所有端点行为一致,直接退出避免none谓retry
                     if status.is_client_error() && status != rquest::StatusCode::TOO_MANY_REQUESTS {
                         return None;
                     }
@@ -814,17 +1029,52 @@ pub async fn warmup_model_directly(
     }
 }
 
-/// Rank Flash models (higher is newer)
+/// Rank Flash models dynamically by version (higher is newer) and prioritize '-high' tier
 fn get_flash_rank(lower: &str) -> i32 {
-    if lower.contains("3.8") { 380 }
-    else if lower.contains("3.7") { 370 }
-    else if lower.contains("3.5") { 350 }
-    else if lower.contains("3.1") { 310 }
-    else if lower.contains("gemini-3") || lower.contains("3-flash") { 300 }
-    else if lower.contains("2.5") { 250 }
-    else if lower.contains("2.0") || lower.contains("2-flash") { 200 }
-    else if lower.contains("1.5") { 150 }
-    else { 100 }
+    let mut version_score = 1000;
+
+    // Detect known and emerging Gemini Flash versions
+    if lower.contains("3.8") {
+        version_score = 3800;
+    } else if lower.contains("3.7") {
+        version_score = 3700;
+    } else if lower.contains("3.5") {
+        version_score = 3500;
+    } else if lower.contains("3.1") {
+        version_score = 3100;
+    } else if lower.contains("gemini-3") || lower.contains("3-flash") {
+        version_score = 3000;
+    } else if lower.contains("2.5") {
+        version_score = 2500;
+    } else if lower.contains("2.0") || lower.contains("2-flash") {
+        version_score = 2000;
+    } else if lower.contains("1.5") {
+        version_score = 1500;
+    }
+
+    // Dynamic forward-compatible inspection for future versions (e.g. 3.9, 4.0, 4.5, 5.0)
+    for major in (4..=9).rev() {
+        let pattern = format!("{}.", major);
+        if lower.contains(&pattern) {
+            version_score = major * 1000;
+            break;
+        }
+    }
+
+    // Tier preference: Prioritize '-high' tier to guarantee sufficient quota deduction for locking 5h rolling countdown
+    let tier_modifier = if lower.contains("high") {
+        50 // Highest priority: e.g. gemini-3.8-flash-high
+    } else if !lower.contains("low") && !lower.contains("tiered") {
+        20 // Standard Flash model without low/tiered suffix
+    } else if lower.contains("low") {
+        -20 // Low tier
+    } else if lower.contains("tiered") {
+        -40 // Tiered / zero-quota impact tier
+    } else {
+        0
+    };
+
+    version_score + tier_modifier
 }
 
 /// Rank Claude models (higher is newer)
@@ -839,7 +1089,140 @@ fn get_claude_rank(lower: &str) -> i32 {
     else { 100 }
 }
 
-/// Select at most 2 models for warmup:
+/// Dynamically resolve the best available model for warmup directly from the account's models.
+/// This prevents hardcoding expiring models and automatically adapts to future Google model generations.
+pub fn resolve_warmup_model(quota: &crate::models::QuotaData, is_claude: bool) -> String {
+    if is_claude {
+        quota.models.iter()
+            .filter(|m| m.name.to_lowercase().contains("claude"))
+            .max_by_key(|m| get_claude_rank(&m.name.to_lowercase()))
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| "claude-sonnet-4-6".to_string())
+    } else {
+        // Find best Flash model in account
+        if let Some(flash) = quota.models.iter()
+            .filter(|m| {
+                let l = m.name.to_lowercase();
+                l.contains("flash") && !l.contains("thinking") && !l.contains("image")
+            })
+            .max_by_key(|m| get_flash_rank(&m.name.to_lowercase()))
+        {
+            return flash.name.clone();
+        }
+
+        // Fallback: any Gemini model in account
+        if let Some(gemini) = quota.models.iter()
+            .filter(|m| {
+                let l = m.name.to_lowercase();
+                l.starts_with("gemini") && !l.contains("thinking") && !l.contains("image")
+            })
+            .max_by_key(|m| get_flash_rank(&m.name.to_lowercase()))
+        {
+            return gemini.name.clone();
+        }
+
+        "gemini-2.5-flash".to_string()
+    }
+}
+
+/// Select target models for warmup based on full QuotaData (inspecting 5h and weekly buckets in quota_groups)
+pub fn select_target_warmup_models_for_quota(
+    quota: &crate::models::QuotaData,
+) -> Vec<crate::models::quota::ModelQuota> {
+    let mut result = Vec::new();
+
+    if let Some(ref groups) = quota.quota_groups {
+        let mut needs_gemini_warmup = false;
+        let mut needs_claude_warmup = false;
+
+        for group in groups {
+            let g_name = group.display_name.to_lowercase();
+            let is_claude = g_name.contains("claude") || g_name.contains("gpt");
+
+            let mut weekly_has_quota = false;
+            let mut h5_needs_warmup = false;
+
+            for bucket in &group.buckets {
+                let b_win = bucket.window.to_lowercase();
+                let b_id = bucket.bucket_id.to_lowercase();
+                let is_weekly = b_win.contains("week") || b_id.contains("week");
+                let is_5h = !is_weekly && (b_win.contains("5h") || b_id.contains("5h") || b_win.contains("rolling"));
+
+                if is_weekly {
+                    if bucket.remaining_fraction > 0.0 {
+                        weekly_has_quota = true;
+                    }
+                } else if is_5h {
+                    if bucket.remaining_fraction >= 0.999 {
+                        h5_needs_warmup = true;
+                    }
+                }
+            }
+
+            if weekly_has_quota && h5_needs_warmup {
+                if is_claude {
+                    needs_claude_warmup = true;
+                } else {
+                    needs_gemini_warmup = true;
+                }
+            }
+        }
+
+        if needs_gemini_warmup {
+            let model_name = resolve_warmup_model(quota, false);
+            let model_obj = quota.models.iter()
+                .find(|m| m.name == model_name)
+                .cloned()
+                .unwrap_or_else(|| {
+                    crate::models::quota::ModelQuota {
+                        name: model_name.clone(),
+                        percentage: 100,
+                        reset_time: String::new(),
+                        display_name: Some(model_name),
+                        supports_images: None,
+                        supports_thinking: None,
+                        thinking_budget: None,
+                        recommended: None,
+                        max_tokens: None,
+                        max_output_tokens: None,
+                        supported_mime_types: None,
+                    }
+                });
+            result.push(model_obj);
+        }
+
+        if needs_claude_warmup {
+            let model_name = resolve_warmup_model(quota, true);
+            let model_obj = quota.models.iter()
+                .find(|m| m.name == model_name)
+                .cloned()
+                .unwrap_or_else(|| {
+                    crate::models::quota::ModelQuota {
+                        name: model_name.clone(),
+                        percentage: 100,
+                        reset_time: String::new(),
+                        display_name: Some(model_name),
+                        supports_images: None,
+                        supports_thinking: None,
+                        thinking_budget: None,
+                        recommended: None,
+                        max_tokens: None,
+                        max_output_tokens: None,
+                        supported_mime_types: None,
+                    }
+                });
+            result.push(model_obj);
+        }
+
+        if !result.is_empty() {
+            return result;
+        }
+    }
+
+    select_target_warmup_models(&quota.models)
+}
+
+/// Select models for warmup from model list:
 /// 1. The latest active Flash model (Gemini quota bucket)
 /// 2. The latest active Claude model (Claude quota bucket, if available)
 pub fn select_target_warmup_models(
@@ -849,9 +1232,6 @@ pub fn select_target_warmup_models(
     let mut best_claude: Option<(i32, crate::models::quota::ModelQuota)> = None;
 
     for m in models {
-        if m.percentage < 100 {
-            continue;
-        }
         let lower = m.name.to_lowercase();
         // Skip thinking variants and image models for warmup
         if lower.contains("thinking") || lower.contains("image") || lower.contains("imagen") {
@@ -890,7 +1270,7 @@ pub async fn warm_up_all_accounts() -> Result<String, String> {
 
     loop {
         let all_accounts = crate::modules::account::list_accounts().unwrap_or_default();
-        // [FIX] 过滤掉禁用反代的账号
+        // [FIX] 过滤掉disabled反代的account
         let target_accounts: Vec<_> = all_accounts
             .into_iter()
             .filter(|a| !a.disabled && !a.proxy_disabled)
@@ -934,7 +1314,7 @@ pub async fn warm_up_all_accounts() -> Result<String, String> {
 
             for handle in handles {
                 if let Ok(Some((id, email, token, pid, Some((fresh_quota, _))))) = handle.await {
-                    // [HARDENED M1] 预热阶段跳过禁用账号，不主动修改账号文件或索引
+                    // [HARDENED M1] 预热阶段跳过disabledaccount，不主动修改account文件或索引
                     if fresh_quota.is_forbidden {
                         crate::modules::logger::log_warn(&format!(
                             "[Warmup] Account {} has forbidden status, skipping warmup without modifying account state",
@@ -942,7 +1322,7 @@ pub async fn warm_up_all_accounts() -> Result<String, String> {
                         ));
                         continue;
                     }
-                    let target_models = select_target_warmup_models(&fresh_quota.models);
+                    let target_models = select_target_warmup_models_for_quota(&fresh_quota);
                     for m in target_models {
                         warmup_items.push((
                             id.clone(),
@@ -966,7 +1346,11 @@ pub async fn warm_up_all_accounts() -> Result<String, String> {
             let total_before = warmup_items.len();
 
             // Filter out models warmed up within 5-hour rolling window (18000s)
-            warmup_items.retain(|(_, email, model, _, _, _)| {
+            // But if a model is at 100% (or represents a 5h bucket at 100%), manual trigger allows warming it up
+            warmup_items.retain(|(_, email, model, _, _, pct)| {
+                if *pct >= 100 {
+                    return true;
+                }
                 let history_key = format!("{}:{}:100", email, model);
                 !crate::modules::scheduler::check_cooldown(&history_key, 18000)
             });
@@ -1090,7 +1474,7 @@ pub async fn warm_up_account(account_id: &str) -> Result<String, String> {
             .await
             .map_err(|e| format!("Failed to fetch quota: {}", e))?;
 
-    // [HARDENED M1] 预热阶段仅做被动校验，不可将配额 403 升级为持久化封禁
+    // [HARDENED M1] 预热阶段仅做被动校验，不可将quota 403 升级为持久化封禁
     if fresh_quota.is_forbidden {
         crate::modules::logger::log_warn(&format!(
             "[Warmup] Account {} has forbidden status, skipping warmup without modifying account state",
@@ -1099,14 +1483,18 @@ pub async fn warm_up_account(account_id: &str) -> Result<String, String> {
         return Err("Account is forbidden (403), skipping warmup".to_string());
     }
 
-    let target_models = select_target_warmup_models(&fresh_quota.models);
+    let target_models = select_target_warmup_models_for_quota(&fresh_quota);
     let mut models_to_warm = Vec::new();
     for m in target_models {
         models_to_warm.push((m.name.clone(), m.percentage));
     }
 
     // Filter out models warmed up within 5-hour rolling window (18000s)
-    models_to_warm.retain(|(name, _)| {
+    // For single account manual warmup, if the model is at 100%, allow warming it up
+    models_to_warm.retain(|(name, pct)| {
+        if *pct >= 100 {
+            return true;
+        }
         let history_key = format!("{}:{}:100", email, name);
         !crate::modules::scheduler::check_cooldown(&history_key, 18000)
     });

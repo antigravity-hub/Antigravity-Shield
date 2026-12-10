@@ -1,4 +1,8 @@
-import { createHashRouter, RouterProvider } from 'react-router-dom';
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
+import { createHashRouter, RouterProvider, Navigate, useRouteError } from 'react-router-dom';
 
 import Layout from './components/layout/Layout';
 import Dashboard from './pages/Dashboard';
@@ -8,6 +12,7 @@ import ApiProxy from './pages/ApiProxy';
 import Monitor from './pages/Monitor';
 import TokenStats from './pages/TokenStats';
 import Security from './pages/Security';
+import EcosystemHub from './pages/EcosystemHub';
 import ThemeManager from './components/common/ThemeManager';
 import UserToken from './pages/UserToken';
 import { UpdateNotification } from './components/UpdateNotification';
@@ -26,6 +31,33 @@ import { AdminAuthGuard } from './components/common/AdminAuthGuard';
 import { useQuotaAlertWatcher } from './hooks/useQuotaAlertWatcher';
 import NotificationOverlay from './components/overlay/NotificationOverlay';
 
+function RouteErrorBoundary() {
+  const { t } = useTranslation();
+  const error: any = useRouteError();
+  console.error('Route error caught:', error);
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center">
+      <div className="w-16 h-16 rounded-2xl bg-rose-500/10 text-rose-500 flex items-center justify-center mb-4">
+        <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+        </svg>
+      </div>
+      <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 mb-2">
+        {error?.status === 404 ? t('common.app.page_not_found', 'Page Not Found') : t('common.app.something_went_wrong', 'Something went wrong')}
+      </h2>
+      <p className="text-sm text-slate-500 dark:text-slate-400 mb-6 max-w-md">
+        {error?.statusText || error?.message || t('common.app.unexpected_error', 'An unexpected error occurred while loading this view.')}
+      </p>
+      <a
+        href="#/"
+        className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-sm transition-colors shadow-sm"
+      >
+        {t('common.app.return_to_dashboard', 'Return to Dashboard')}
+      </a>
+    </div>
+  );
+}
+
 const router = createHashRouter([
   {
     path: '/overlay-notification',
@@ -34,6 +66,7 @@ const router = createHashRouter([
   {
     path: '/',
     element: <Layout />,
+    errorElement: <RouteErrorBoundary />,
     children: [
       {
         index: true,
@@ -48,12 +81,20 @@ const router = createHashRouter([
         element: <ApiProxy />,
       },
       {
+        path: 'ecosystem',
+        element: <EcosystemHub />,
+      },
+      {
         path: 'monitor',
         element: <Monitor />,
       },
       {
         path: 'token-stats',
         element: <TokenStats />,
+      },
+      {
+        path: 'tokens',
+        element: <Navigate to="/token-stats" replace />,
       },
       {
         path: 'user-token',
@@ -66,6 +107,10 @@ const router = createHashRouter([
       {
         path: 'settings',
         element: <Settings />,
+      },
+      {
+        path: '*',
+        element: <Navigate to="/" replace />,
       },
     ],
   },
@@ -82,6 +127,7 @@ function OverlayApp() {
   useEffect(() => {
     if (config?.language) {
       i18n.changeLanguage(config.language);
+      document.documentElement.lang = config.language;
       if (config.language === 'ar' || config.language === 'fa' || config.language.startsWith('fa-')) {
         document.documentElement.dir = 'rtl';
       } else {
@@ -112,6 +158,7 @@ function MainApp() {
   useEffect(() => {
     if (config?.language) {
       i18n.changeLanguage(config.language);
+      document.documentElement.lang = config.language;
       // Support RTL
       if (config.language === 'ar' || config.language === 'fa' || config.language.startsWith('fa-')) {
         document.documentElement.dir = 'rtl';
@@ -126,7 +173,7 @@ function MainApp() {
     if (!isTauri()) return;
     const unlistenPromises: Promise<() => void>[] = [];
 
-    // 监听托盘切换账号事件
+    // Listen for tray account switch events
     unlistenPromises.push(
       listen('tray://account-switched', () => {
         console.log('[App] Tray account switched, refreshing...');
@@ -135,7 +182,7 @@ function MainApp() {
       })
     );
 
-    // 监听托盘刷新事件
+    // Listen for tray refresh events
     unlistenPromises.push(
       listen('tray://refresh-current', () => {
         console.log('[App] Tray refresh triggered, refreshing...');
@@ -144,7 +191,7 @@ function MainApp() {
       })
     );
 
-    // 监听后端全量刷新事件 (Command / Scheduler)
+    // Listen for backend full refresh events (Command / Scheduler)
     unlistenPromises.push(
       listen('accounts://refreshed', () => {
         console.log('[App] Backend triggered quota refresh, syncing UI...');

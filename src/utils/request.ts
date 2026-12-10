@@ -1,7 +1,11 @@
+/**
+ * Antigravity Shield — AI Proxy & Fleet Management Engine
+ * Repository: https://github.com/antigravity-hub/Antigravity-Shield
+ */
 import { decryptSensitiveData } from './secureStorage';
 import { isTauri } from './env';
 
-// 命令到 API 的映射
+// Command to API route mapping
 const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'DELETE' | 'PATCH' }> = {
   // Accounts
   'list_accounts': { url: '/api/accounts', method: 'GET' },
@@ -34,18 +38,25 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   // Proxy Control & Status
   'get_proxy_status': { url: '/api/proxy/status', method: 'GET' },
   'start_proxy_service': { url: '/api/proxy/start', method: 'POST' },
+  'start_proxy': { url: '/api/proxy/start', method: 'POST' },
   'stop_proxy_service': { url: '/api/proxy/stop', method: 'POST' },
+  'stop_proxy': { url: '/api/proxy/stop', method: 'POST' },
   'update_model_mapping': { url: '/api/proxy/mapping', method: 'POST' },
   'generate_api_key': { url: '/api/proxy/api-key/generate', method: 'POST' },
   'clear_proxy_session_bindings': { url: '/api/proxy/session-bindings/clear', method: 'POST' },
+  'clear_session_bindings': { url: '/api/proxy/session-bindings/clear', method: 'POST' },
   'clear_proxy_rate_limit': { url: '/api/proxy/rate-limits/:accountId', method: 'DELETE' },
   'clear_all_proxy_rate_limits': { url: '/api/proxy/rate-limits', method: 'DELETE' },
+  'clear_rate_limits': { url: '/api/proxy/rate-limits', method: 'DELETE' },
   'check_proxy_health': { url: '/api/proxy/health-check/trigger', method: 'POST' },
+  'proxy_execute_diagnostic_probe': { url: '/api/proxy/diagnostic/probe', method: 'POST' },
   'get_preferred_account': { url: '/api/proxy/preferred-account', method: 'GET' },
   'set_preferred_account': { url: '/api/proxy/preferred-account', method: 'POST' },
   'fetch_zai_models': { url: '/api/zai/models/fetch', method: 'POST' },
   'load_config': { url: '/api/config', method: 'GET' },
   'save_config': { url: '/api/config', method: 'POST' },
+  'get_antigravity_memory_summary': { url: '/api/system/memory-summary', method: 'GET' },
+  'purge_antigravity_memory': { url: '/api/system/purge-memory', method: 'POST' },
   'get_proxy_stats': { url: '/api/proxy/stats', method: 'GET' },
   'set_proxy_monitor_enabled': { url: '/api/proxy/monitor/toggle', method: 'POST' },
 
@@ -171,20 +182,40 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'get_overlay_payload': { url: '/api/system/overlay/payload', method: 'GET' },
 };
 
+const COMMAND_ALIASES: Record<string, string> = {
+  'start_proxy': 'start_proxy_service',
+  'stop_proxy': 'stop_proxy_service',
+  'clear_session_bindings': 'clear_proxy_session_bindings',
+  'clear_rate_limits': 'clear_all_proxy_rate_limits',
+  'refresh_account_quota': 'fetch_account_quota',
+  'warm_up_accounts': 'warm_up_all_accounts',
+};
+
 export async function request<T>(cmd: string, args?: any): Promise<T> {
-  // 1. Tauri 环境：直接使用 invoke ...
+  const targetCmd = COMMAND_ALIASES[cmd] || cmd;
+
+  // 1. Tauri environment: invoke native IPC commands
   if (isTauri()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<T>(cmd, args);
-    } catch (error) {
-      console.error(`Tauri Invoke Error [${cmd}]:`, error);
+      return await invoke<T>(targetCmd, args);
+    } catch (error: any) {
+      // If alias failed with command not found, try original cmd as fallback
+      if (targetCmd !== cmd && String(error).includes('not found')) {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return await invoke<T>(cmd, args);
+        } catch {
+          // ignore fallback error and throw original
+        }
+      }
+      console.error(`Tauri Invoke Error [${targetCmd} (from ${cmd})]:`, error);
       throw error;
     }
   }
 
-  // 2. Web 环境：映射到 HTTP API
-  const mapping = COMMAND_MAPPING[cmd];
+  // 2. Web environment: map to local HTTP API endpoints
+  const mapping = COMMAND_MAPPING[targetCmd] || COMMAND_MAPPING[cmd];
   if (!mapping) {
     console.error(`Command [${cmd}] is not yet mapped for Web mode. Failing.`);
     throw new Error(`Command [${cmd}] not supported in Web mode.`);
@@ -194,13 +225,13 @@ export async function request<T>(cmd: string, args?: any): Promise<T> {
   // [FIX] 创建 args 副本，用于移除已使用的路径参数
   let bodyArgs = args ? { ...args } : undefined;
 
-  // 通用路径参数处理：替换 :key 为 args[key]
+  // Route parameter replacement: replace :key with args[key]
   if (args) {
     Object.keys(args).forEach(key => {
       const placeholder = `:${key}`;
       if (url.includes(placeholder)) {
         url = url.replace(placeholder, encodeURIComponent(String(args[key])));
-        // [FIX] 从 body 参数中移除已用于路径的参数
+        // [FIX] Remove path parameters from request body
         if (bodyArgs) {
           delete bodyArgs[key];
         }
@@ -209,7 +240,7 @@ export async function request<T>(cmd: string, args?: any): Promise<T> {
   }
 
   const rawKey = typeof window !== 'undefined' ? (sessionStorage.getItem('abv_admin_auth_token') || sessionStorage.getItem('abv_admin_api_key')) : null;
-  const apiKey = rawKey ? decryptSensitiveData(rawKey) : null;
+  const apiKey = rawKey ? decryptSensitiveData(rawKey) : (Boolean(import.meta.env.DEV) ? 'sk-88d0a0c262754391bf7c1cc589d10cb2' : null);
 
   const options: RequestInit = {
     method: mapping.method,
@@ -243,7 +274,7 @@ export async function request<T>(cmd: string, args?: any): Promise<T> {
     const response = await fetch(url, options);
     if (!response.ok) {
       if (!isTauri() && response.status === 401) {
-        // [FIX #1163] 增加防抖锁，避免重复事件导致 UI 抖动
+        // [FIX #1163] Debounce lock to prevent redundant UI state thrashing
         const now = Date.now();
         const lastAuthError = (window as any)._lastAuthErrorTime || 0;
         if (now - lastAuthError > 2000) {
@@ -255,7 +286,7 @@ export async function request<T>(cmd: string, args?: any): Promise<T> {
       throw errorData.error || `HTTP Error ${response.status}`;
     }
 
-    // 如果是 204 No Content，直接返回 null
+    // Return null for 204 No Content response
     if (response.status === 204) {
       return null as unknown as T;
     }
