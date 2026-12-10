@@ -744,14 +744,25 @@ pub async fn handle_messages(
                 } else {
                     e
                 };
+                let is_local_rate_limit = crate::proxy::handlers::common::is_internal_pool_rate_limited(&safe_message);
+                let status_code = if is_local_rate_limit {
+                    StatusCode::TOO_MANY_REQUESTS
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                };
+                let err_type = if is_local_rate_limit {
+                    "rate_limit_error"
+                } else {
+                    "overloaded_error"
+                };
                 let headers = [("X-Mapped-Model", mapped_model.as_str())];
                 return (
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    status_code,
                     headers,
                     Json(json!({
                         "type": "error",
                         "error": {
-                            "type": "overloaded_error",
+                            "type": err_type,
                             "message": format!("No available accounts: {}", safe_message)
                         }
                     })),

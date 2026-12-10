@@ -5,6 +5,83 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+/// Guard against accidentally deleting critical user/system directories.
+fn is_safe_to_delete_dir(path: &Path) -> bool {
+    let Ok(canon) = path.canonicalize() else {
+        return false;
+    };
+    if canon.parent().is_none() {
+        return false; // Never delete filesystem/drive root
+    }
+    let canon_lower = canon.to_string_lossy().to_lowercase();
+    for env_var in ["USERPROFILE", "HOME", "SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(val) = std::env::var(env_var) {
+            if let Ok(env_canon) = Path::new(&val).canonicalize() {
+                if canon == env_canon {
+                    return false;
+                }
+            }
+        }
+    }
+    for protected in [dirs::home_dir(), dirs::download_dir(), dirs::desktop_dir(), dirs::document_dir()]
+        .into_iter()
+        .flatten()
+    {
+        if let Ok(prot_canon) = protected.canonicalize() {
+            if canon == prot_canon {
+                return false;
+            }
+        }
+    }
+    !canon_lower.ends_with("\\gravity-3") && !canon_lower.ends_with("/gravity-3")
+}
+
+/// Safely remove a directory without following symlinks or Windows NTFS junctions.
+fn remove_dir_safe_no_follow(path: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        // Remove the junction/symlink itself without recursing into its target
+        #[cfg(windows)]
+        {
+            return fs::remove_dir(path).or_else(|_| fs::remove_file(path));
+        }
+        #[cfg(not(windows))]
+        {
+            return fs::remove_file(path);
+        }
+    }
+    if !is_safe_to_delete_dir(path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("Refusing to delete protected directory: {}", path.display()),
+        ));
+    }
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let child_path = entry.path();
+            let child_meta = fs::symlink_metadata(&child_path)?;
+            if child_meta.file_type().is_symlink() {
+                #[cfg(windows)]
+                {
+                    let _ = fs::remove_dir(&child_path).or_else(|_| fs::remove_file(&child_path));
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = fs::remove_file(&child_path);
+                }
+            } else if child_meta.is_dir() {
+                remove_dir_safe_no_follow(&child_path)?;
+            } else {
+                fs::remove_file(&child_path)?;
+            }
+        }
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
 #[tauri::command]
 pub async fn patch_agy_binary(file_path: String) -> Result<String, String> {
     let mut actual_path = file_path.clone();
@@ -2873,7 +2950,7 @@ pub async fn patch_antigravity_rtl() -> Result<String, String> {
                     for sub in &["Cache", "Code Cache/js", "CachedData"] {
                         let cdir = roaming_ide.join(sub.replace('/', std::path::MAIN_SEPARATOR_STR));
                         if cdir.exists() {
-                            let _ = fs::remove_dir_all(&cdir);
+                            let _ = remove_dir_safe_no_follow(&cdir);
                         }
                     }
                 }
@@ -3022,7 +3099,7 @@ pub async fn restore_antigravity_rtl() -> Result<String, String> {
         if let Some(parent) = asar_path.parent() {
             let app_dir = parent.join("app");
             if app_dir.exists() {
-                let _ = fs::remove_dir_all(&app_dir);
+                let _ = remove_dir_safe_no_follow(&app_dir);
                 restored_count += 1;
             }
         }

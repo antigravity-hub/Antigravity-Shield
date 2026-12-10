@@ -1978,31 +1978,8 @@ impl TokenManager {
         }
 
         tokens_snapshot.sort_by(|a, b| {
-            // Priority 0: 严格的订阅等级排序 (ULTRA > PRO > FREE)
-            // user要求：轮询应当遵循 Ultra -> Pro -> Free
-            // 既然已经过滤掉了不支持该model的account，剩下的都是支持的
-            // 此时我们优先使用高级订阅
-            let tier_priority = |tier: &Option<String>| {
-                let t = tier.as_deref().unwrap_or("").to_lowercase();
-                if t.contains("ultra") {
-                    0
-                } else if t.contains("pro") {
-                    1
-                } else if t.contains("free") {
-                    2
-                } else {
-                    3
-                }
-            };
-
-            let tier_cmp =
-                tier_priority(&a.subscription_tier).cmp(&tier_priority(&b.subscription_tier));
-            if tier_cmp != std::cmp::Ordering::Equal {
-                return tier_cmp;
-            }
-
-            // Priority 1: 目标model的 quota (higher is better) -> 保护低quotaaccount
-            // 若该model未在特定列表注册，回退到account全局 remaining_quota 进行智能调度
+            // Priority -1 (Anti-Deadlock): Positive-quota accounts MUST always sort ahead of zero-quota accounts
+            // so a drained high-tier account never starves healthy lower-tier accounts.
             let quota_a = a
                 .model_quotas
                 .get(&normalized_target)
@@ -2015,6 +1992,36 @@ impl TokenManager {
                 .copied()
                 .or(b.remaining_quota)
                 .unwrap_or(0);
+            let has_quota_a = quota_a > 0;
+            let has_quota_b = quota_b > 0;
+            if has_quota_a != has_quota_b {
+                return has_quota_b.cmp(&has_quota_a);
+            }
+
+            // Priority 0: 严格的订阅等级排序 (ULTRA > PRO > PLUS > FREE)
+            // user要求：轮询应当遵循 Ultra -> Pro -> Plus -> Free
+            let tier_priority = |tier: &Option<String>| {
+                let t = tier.as_deref().unwrap_or("").to_lowercase();
+                if t.contains("ultra") {
+                    0
+                } else if t.contains("pro") {
+                    1
+                } else if t.contains("plus") {
+                    2
+                } else if t.contains("free") {
+                    3
+                } else {
+                    4
+                }
+            };
+
+            let tier_cmp =
+                tier_priority(&a.subscription_tier).cmp(&tier_priority(&b.subscription_tier));
+            if tier_cmp != std::cmp::Ordering::Equal {
+                return tier_cmp;
+            }
+
+            // Priority 1: 目标model的 quota (higher is better) -> 保护低quotaaccount
 
             let quota_cmp = quota_b.cmp(&quota_a);
             if quota_cmp != std::cmp::Ordering::Equal {
@@ -3011,9 +3018,10 @@ impl TokenManager {
         retry_after_header: Option<&str>,
         error_body: &str,
     ) {
-        // [NEW] check熔断Whether enabled (使用内存缓存，极快)
         let config = self.circuit_breaker_config.read().await.clone();
-        if !config.enabled {
+        let is_quota_exhausted =
+            classify_rate_limit_reason(error_body) == crate::proxy::rate_limit::RateLimitReason::QuotaExhausted;
+        if !config.enabled && !is_quota_exhausted {
             return;
         }
 
@@ -3034,10 +3042,10 @@ impl TokenManager {
 
     /// Check: account是否在限流中 (支持model级)
     pub async fn is_rate_limited(&self, account_id: &str, model: Option<&str>) -> bool {
-        // [NEW] check熔断Whether enabled
         let config = self.circuit_breaker_config.read().await;
         if !config.enabled {
-            return false;
+            // Objective quota exhaustion must still be honored even when adaptive breaker is off.
+            return self.rate_limit_tracker.is_quota_exhausted(account_id, model);
         }
         self.rate_limit_tracker.is_rate_limited(account_id, model)
     }
@@ -3472,7 +3480,8 @@ impl TokenManager {
             model.and_then(crate::proxy::common::model_mapping::normalize_to_standard_id);
         let model_to_track = normalized_model.as_deref().or(model);
         let config = self.circuit_breaker_config.read().await.clone();
-        if !config.enabled {
+        let reason = classify_rate_limit_reason(error_body);
+        if !config.enabled && reason != crate::proxy::rate_limit::RateLimitReason::QuotaExhausted {
             return false;
         }
 
@@ -3576,7 +3585,8 @@ impl TokenManager {
             model.and_then(crate::proxy::common::model_mapping::normalize_to_standard_id);
         let model_to_track = normalized_model.as_deref().or(model);
         let config = self.circuit_breaker_config.read().await.clone();
-        if !config.enabled {
+        let reason = classify_rate_limit_reason(error_body);
+        if !config.enabled && reason != crate::proxy::rate_limit::RateLimitReason::QuotaExhausted {
             return;
         }
 

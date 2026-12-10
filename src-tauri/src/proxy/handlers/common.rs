@@ -13,6 +13,15 @@ use std::collections::HashSet;
 use tokio::time::{sleep, Duration};
 use tracing::{debug, info};
 
+/// Single source of truth for classifying internal gateway pool throttling errors.
+/// Prevents local account-pool rate-limiting from being misattributed as upstream 503.
+pub fn is_internal_pool_rate_limited(err_msg: &str) -> bool {
+    let lower = err_msg.to_lowercase();
+    lower.contains("all accounts limited")
+        || lower.contains("all accounts rate-limited")
+        || lower.contains("all accounts quota-protected")
+}
+
 // ===== 统一retry与退避策略 =====
 
 /// retry策略枚举

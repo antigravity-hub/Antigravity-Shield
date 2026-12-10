@@ -260,6 +260,37 @@ fn get_conversation_metadata(env_dir: &PathBuf, conversation_id: &str) -> (Strin
     (model, platform)
 }
 
+/// Extract (input_tokens, output_tokens, cached_tokens) from either nested `usage` or top-level transcript fields.
+fn extract_line_token_counts(json: &Value) -> (u64, u64, u64) {
+    let usage = json.get("usage");
+    let in_t = usage
+        .and_then(|u| u.get("input_tokens"))
+        .or_else(|| json.get("input_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let out_t = usage
+        .and_then(|u| u.get("output_tokens").or_else(|| u.get("total_tokens")))
+        .or_else(|| json.get("output_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let cached_t = usage
+        .and_then(|u| {
+            u.get("cache_read_input_tokens")
+                .or_else(|| u.get("cache_read_tokens"))
+                .or_else(|| u.get("cached_tokens"))
+                .or_else(|| u.get("cachedContentTokenCount"))
+        })
+        .or_else(|| {
+            json.get("cache_read_tokens")
+                .or_else(|| json.get("cache_read_input_tokens"))
+                .or_else(|| json.get("cached_tokens"))
+                .or_else(|| json.get("cachedContentTokenCount"))
+        })
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    (in_t, out_t, cached_t)
+}
+
 pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
     let env_dirs = get_gemini_antigravity_envs();
     let mut result = BrainScanResult {
@@ -408,27 +439,7 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                     // Group to hourly timestamp
                     let bucket_ts = (current_ts / 3600) * 3600;
 
-                    let mut in_t = 0u64;
-                    let mut out_t = 0u64;
-                    let mut cached_t = 0u64;
-
-                    if let Some(usage) = json.get("usage") {
-                        in_t = usage
-                            .get("input_tokens")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(0);
-                        out_t = usage
-                            .get("output_tokens")
-                            .or(usage.get("total_tokens"))
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(0);
-                        cached_t = usage
-                            .get("cache_read_input_tokens")
-                            .or_else(|| usage.get("cached_tokens"))
-                            .or_else(|| usage.get("cachedContentTokenCount"))
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(0);
-                    }
+                    let (mut in_t, mut out_t, cached_t) = extract_line_token_counts(&json);
 
                     if stype == Some("USER_INPUT")
                         || stype == Some("USER_EXPLICIT")
@@ -449,13 +460,15 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                         entry.2 += cached_t;
                     } else if stype == Some("GENERIC") {
                         // Tool outputs are part of model input
-                        let content_len = json
-                            .get("content")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.len())
-                            .unwrap_or(0);
-                        let tool_in = (content_len as f64 / 3.8).ceil() as u64;
-                        let tool_val = tool_in.max(1);
+                        if in_t == 0 {
+                            let content_len = json
+                                .get("content")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.len())
+                                .unwrap_or(0);
+                            in_t = (content_len as f64 / 3.8).ceil() as u64;
+                        }
+                        let tool_val = in_t.max(1);
                         new_in_tokens += tool_val;
                         let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
                         entry.0 += tool_val;
@@ -487,8 +500,10 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                                 ((content_len + thinking_len + tc_len) as f64 / 3.8).ceil() as u64;
                         }
                         let out_val = out_t.max(1);
+                        new_in_tokens += in_t;
                         new_out_tokens += out_val;
                         let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                        entry.0 += in_t;
                         entry.1 += out_val;
                         entry.2 += cached_t;
                     }
@@ -512,17 +527,17 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                         let final_cached = if should_estimate_cache {
                             // In multi-turn assistant sessions, system instructions and context prefixes (~15-30% of input)
                             // are implicitly served from Gemini/Claude KV cache
-                            ((in_tok as f64) * 0.25).round() as u32
+                            ((in_tok as f64) * 0.25).round() as u64
                         } else {
-                            raw_cached as u32
+                            raw_cached
                         };
 
                         if let Err(e) = crate::modules::token_stats::record_usage_full(
                             &account_email,
                             &model,
-                            in_tok as u32,
-                            out_tok as u32,
-                            final_cached,
+                            in_tok.min(u32::MAX as u64) as u32,
+                            out_tok.min(u32::MAX as u64) as u32,
+                            final_cached.min(u32::MAX as u64) as u32,
                             &platform,
                             Some(bucket_ts),
                         ) {
@@ -652,5 +667,27 @@ mod tests {
 
         let extracted = extract_model_from_blob(&blob);
         assert_eq!(extracted, None);
+    }
+
+    #[test]
+    fn test_extract_line_token_counts_top_level_and_nested() {
+        let top_level: Value = serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-4-hydrogen-low",
+            "input_tokens": 41442,
+            "cache_read_tokens": 120000,
+            "output_tokens": 265
+        });
+        assert_eq!(extract_line_token_counts(&top_level), (41442, 265, 120000));
+
+        let nested: Value = serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "usage": {
+                "input_tokens": 500,
+                "output_tokens": 120,
+                "cache_read_input_tokens": 300
+            }
+        });
+        assert_eq!(extract_line_token_counts(&nested), (500, 120, 300));
     }
 }

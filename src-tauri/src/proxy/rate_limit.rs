@@ -695,6 +695,26 @@ impl RateLimitTracker {
         self.get_remaining_wait(account_id, model) > 0
     }
 
+    /// Check if an account/model currently has an active upstream-declared QuotaExhausted lock.
+    /// Objective quota exhaustion is a physical fact and must be honored even if the circuit breaker is disabled.
+    pub fn is_quota_exhausted(&self, account_id: &str, model: Option<&str>) -> bool {
+        let now = SystemTime::now();
+        if let Some(info) = self.limits.get(account_id) {
+            if info.reason == RateLimitReason::QuotaExhausted && info.reset_time > now {
+                return true;
+            }
+        }
+        if let Some(m) = model {
+            let model_key = format!("{}:{}", account_id, m);
+            if let Some(info) = self.limits.get(&model_key) {
+                if info.reason == RateLimitReason::QuotaExhausted && info.reset_time > now {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Get: 距离限流reset还有多少s
     pub fn get_reset_seconds(&self, account_id: &str) -> Option<u64> {
         if let Some(info) = self.get(account_id) {

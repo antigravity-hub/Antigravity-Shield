@@ -235,6 +235,8 @@ async fn fetch_project_id(
                             } else {
                                 subscription_tier = Some("Google AI Pro".to_string());
                             }
+                        } else if pid == "g1-plus-tier" || pid.contains("plus") {
+                            subscription_tier = Some("Google AI Plus".to_string());
                         }
                     }
 
@@ -247,6 +249,8 @@ async fn fetch_project_id(
                                 subscription_tier = Some("Google AI Ultra".to_string());
                             } else if cid == "g1-pro-tier" {
                                 subscription_tier = Some("Google AI Pro".to_string());
+                            } else if cid == "g1-plus-tier" || cid.contains("plus") {
+                                subscription_tier = Some("Google AI Plus".to_string());
                             } else if cid.contains("enterprise") || cid.contains("standard") {
                                 subscription_tier = Some("Google Cloud Enterprise".to_string());
                             } else if let Some(ref name) = current.name {
@@ -709,6 +713,7 @@ pub async fn fetch_quota_with_cache(
                             }
                         } else if (has_only_flash || !has_any_3p)
                             && !subscription_tier.as_deref().unwrap_or("").starts_with("Google AI Pro")
+                            && subscription_tier.as_deref() != Some("Google AI Plus")
                             && subscription_tier.as_deref() != Some("Google AI Ultra")
                         {
                             // Only downgrade to Google AI Free if loadCodeAssist did NOT already confirm Pro/Ultra

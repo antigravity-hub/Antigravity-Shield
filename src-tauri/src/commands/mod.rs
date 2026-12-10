@@ -1327,13 +1327,8 @@ pub async fn recheck_account(
 
     // --- Stage 1: Clear any stale validation_blocked flag, then hit quota API ---
     // We reset first so we don't get a cached-200 from a previously-cleared state
-    if account.validation_blocked {
-        let _ = modules::account::set_account_validation_blocked(&account_id, false, None, None);
-        // Reload fresh after clearing
-        if let Ok(fresh) = modules::load_account(&account_id) {
-            account = fresh;
-        }
-    }
+    // Probe-First State invariant: quota HTTP 200 must NOT clear validation or ban locks;
+    // only an authoritative Stage 2 inference probe (ok / quota_exhausted) may clear them.
 
     let quota_ok = match modules::account::fetch_quota_with_retry(&mut account).await {
         Ok(quota) => {

@@ -232,8 +232,13 @@ pub async fn handle_generate(
                 {
                     Ok(t) => t,
                     Err(e) => {
+                        let status = if crate::proxy::handlers::common::is_internal_pool_rate_limited(&e) {
+                            StatusCode::TOO_MANY_REQUESTS
+                        } else {
+                            StatusCode::SERVICE_UNAVAILABLE
+                        };
                         return Err((
-                            StatusCode::SERVICE_UNAVAILABLE,
+                            status,
                             format!("Token error: {}", e),
                         ));
                     }
