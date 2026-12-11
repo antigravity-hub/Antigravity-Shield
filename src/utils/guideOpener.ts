@@ -147,8 +147,10 @@ export function isAccountTosViolation(account: {
     ].filter(Boolean).join(' ').toLowerCase();
 
     return combined.includes('tos_violation') ||
+        combined.includes('tos violation') ||
         combined.includes('terms of service') ||
         combined.includes('appeal_url') ||
+        combined.includes('antigravity.google.com/appeal') ||
         combined.includes('forms.gle');
 }
 

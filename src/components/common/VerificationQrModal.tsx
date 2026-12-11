@@ -104,11 +104,16 @@ export const VerificationQrModal: React.FC = () => {
                 {/* Content */}
                 <div className="p-5 flex flex-col items-center gap-4">
                     {/* QR Code Container */}
-                    <div className="p-3 bg-white rounded-2xl shadow-md border border-gray-200 dark:border-gray-700 flex items-center justify-center">
+                    <div
+                        className="p-3 rounded-2xl shadow-md border border-gray-200 dark:border-gray-700 flex items-center justify-center"
+                        style={{ backgroundColor: '#ffffff' }}
+                    >
                         <QRCode
                             value={modalData.url}
                             size={200}
                             bordered={false}
+                            color="#000000"
+                            bgColor="#ffffff"
                         />
                     </div>
 
