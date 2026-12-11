@@ -185,31 +185,36 @@ impl SystemIntegration for DesktopIntegration {
         }
 
         // ====================================================================
-        // TARGET 2: ANTIGRAVITY PLATFORM (Isolated process lifecycle)
+        // TARGET 2: ANTIGRAVITY PLATFORM (Non-disruptive hot-swap, ZERO kill/restart)
         // ====================================================================
         let target_platform = Some("platform");
-
-        // 1. Close running platform process if active
         let was_running = process::is_antigravity_running(target_platform);
-        if was_running {
+        let ide_running = process::is_antigravity_running(Some("ide"));
+
+        // 1. Keyring Isolation: Do NOT overwrite the shared system keyring (`gemini`/`antigravity`)
+        // while Antigravity IDE is running, because IDE's `agy.exe --app_data_dir=antigravity`
+        // shares that credential slot and can abort active IDE agent streams on mutation.
+        if !ide_running {
+            if let Err(e) = write_to_system_keyring(account) {
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] Platform keyring write skipped/failed: {}",
+                    e
+                ));
+            }
+        } else {
             crate::modules::logger::log_info(
-                "[Desktop] Antigravity Platform is currently running. Closing before account injection..."
+                "[Desktop] Antigravity IDE is active; skipping shared keyring write for Platform switch to protect IDE agent.",
             );
-            process::close_antigravity(20, target_platform)?;
         }
 
-        // 2. Token Injection for Platform
-        // 2.1 Write to system keychain/keyring
-        write_to_system_keyring(account)?;
-
-        // 2.2 Write storage profile for platform
+        // 2. Write storage profile for platform
         if let Ok(storage_path) = device::get_storage_path(target_platform) {
             if let Some(ref profile) = account.device_profile {
                 let _ = device::write_profile(&storage_path, profile);
             }
         }
 
-        // 2.3 Update SQLite database for platform if state.vscdb exists
+        // 3. Update SQLite database for platform if state.vscdb exists (in-place hot-swap)
         if let Ok(db_path) = db::get_db_path(target_platform) {
             if db_path.exists() {
                 let backup_path = db_path.with_extension("vscdb.backup");
@@ -233,24 +238,12 @@ impl SystemIntegration for DesktopIntegration {
             }
         }
 
-        // 2.4 Update app_storage.json for platform
+        // 4. Update app_storage.json for platform
         let _ = db::update_app_storage_email(&account.email, target_platform);
 
-        // 3. Restart Platform only if it was running before and closed
-        if was_running {
-            crate::modules::logger::log_info(
-                "[Desktop] Antigravity Platform was running before switch. Restarting now..."
-            );
-            process::start_antigravity(target_platform)?;
-        } else {
-            crate::modules::logger::log_info(
-                "[Desktop] Antigravity Platform was not running. Skipping auto-start."
-            );
-        }
-
-        // 4. Notification & Tray
+        // 5. Notification & Tray (ZERO kill, ZERO restart — Dual-Port Ingress 8765 routes immediately)
         let notif_body = if was_running {
-            format!("⚡ Switched to {} (Restarted)", account.email)
+            format!("⚡ Switched to {} (Hot-Swap)", account.email)
         } else {
             format!("⚡ Switched to {}", account.email)
         };

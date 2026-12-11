@@ -277,6 +277,7 @@ pub fn is_antigravity_running(target_ide: Option<&str>) -> bool {
             || name.contains("utility")
             || name.contains("audio")
             || name.contains("sandbox")
+            || name.contains("language_server")
             || exe_path.contains("crashpad");
 
         if is_helper {
@@ -570,6 +571,7 @@ fn get_antigravity_pids(target_ide: Option<&str>) -> Vec<u32> {
             || name.contains("utility")
             || name.contains("audio")
             || name.contains("sandbox")
+            || name.contains("language_server")
             || exe_path.contains("crashpad");
 
         // Check if the process matches target_ide
