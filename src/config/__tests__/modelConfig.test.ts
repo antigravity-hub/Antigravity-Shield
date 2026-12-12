@@ -70,7 +70,13 @@ const categorizeCases: Array<[string, ModelCategory]> = [
     ['gemini-3.1-flash-image', 'gemini-flash-image'],
     ['gemini-3-pro-image', 'gemini-pro-image'],
     ['imagen-3.0', 'gemini-pro-image'],
+    // gemini 4
+    ['gemini-4-hydrogen-high', 'gemini-flash'],
+    ['gemini-4-carbon-high', 'gemini-pro'],
+    ['gemini-4-neon-high', 'gemini-pro'],
+    ['gemini-4-argon-high', 'gemini-pro'],
     // claude
+    ['claude-sonnet-5-5-medium', 'claude'],
     ['claude-sonnet-4-6', 'claude'],
     ['claude-opus-4-6-thinking', 'claude'],
     // edge / other providers
@@ -105,8 +111,8 @@ type ModelInput = { name: string; display_name?: string } | null | undefined;
 
 const displayNameCases: Array<[ModelInput, string | undefined, string]> = [
     [{ name: 'gemini-3-pro-high', display_name: 'Gemini 3.1 Pro High' }, undefined, 'Gemini 3.1 Pro High'],
-    // Base bucket gemini-3-flash dynamically resolves to the latest flash model label (Gemini 3.8 Flash)
-    [{ name: 'gemini-3-flash' }, undefined, 'Gemini 3.8 Flash'],
+    // Base bucket gemini-3-flash dynamically resolves to the latest 3.x flash model label (Gemini 3.1 Flash)
+    [{ name: 'gemini-3-flash' }, undefined, 'Gemini 3.1 Flash'],
     [{ name: 'gemini-3.1-flash-image', display_name: undefined }, undefined, 'Gemini 3.1 Flash Image'],
     [undefined, 'Claude 系列', 'Claude 系列'],
     [null, undefined, ''],
@@ -140,13 +146,26 @@ test('isBaseQuotaBucket: correctly identifies generic base buckets vs micro vers
     assertEqual(isBaseQuotaBucket('gemini-3.1-flash-image'), false);
 });
 
-test('getModelShortDisplayName: dynamically resolves G3.8 Flash for gemini-3-flash', () => {
-    assertEqual(getModelShortDisplayName({ name: 'gemini-3-flash' }), 'G3.8 Flash');
+test('getModelShortDisplayName: resolves G3.1 Flash for gemini-3-flash and G4 Hydrogen High for gemini-4-hydrogen-high', () => {
+    assertEqual(getModelShortDisplayName({ name: 'gemini-3-flash' }), 'G3.1 Flash');
+    assertEqual(getModelShortDisplayName({ name: 'gemini-4-hydrogen-high' }), 'G4 Hydrogen High');
 });
 
-test('Dynamic Forward-Compatibility: registering gemini-3.9-flash dynamically upgrades label', () => {
+test('resolveQuotaModels: base bucket gemini-3-flash upgrades to Gemini 4 Hydrogen when available', () => {
+    const models = [
+        { name: 'gemini-3-flash', percentage: 45, display_name: 'Gemini 3 Flash' },
+        { name: 'gemini-4-hydrogen-high', percentage: 45, display_name: 'Gemini 4 Hydrogen (High)' },
+        { name: 'gemini-4-carbon-high', percentage: 100, display_name: 'Gemini 4 Carbon (High)' },
+    ];
+    const results = resolveQuotaModels(models, ['gemini-3-pro-high', 'gemini-3-flash']);
+    assertEqual(results.length, 2);
+    assertEqual(results[0].model?.name, 'gemini-4-carbon-high');
+    assertEqual(results[1].model?.name, 'gemini-4-hydrogen-high');
+});
+
+test('Dynamic Forward-Compatibility: registering gemini-3.9-flash dynamically upgrades 3.x label', () => {
     registerKnownModels('gemini-3.9-flash');
-    assertEqual(getLatestModelForCategory('gemini-flash'), 'gemini-3.9-flash');
+    assertEqual(getLatestModelForCategory('gemini-flash', 3), 'gemini-3.9-flash');
     assertEqual(getModelDisplayName({ name: 'gemini-3-flash' }), 'Gemini 3.9 Flash');
     assertEqual(getModelShortDisplayName({ name: 'gemini-3-flash' }), 'G3.9 Flash');
 });

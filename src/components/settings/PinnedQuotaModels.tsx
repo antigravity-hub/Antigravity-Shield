@@ -38,12 +38,12 @@ function getModelFamily(id: string, group?: string): string {
 function getModelTierInfo(id: string): { tier: 'pro' | 'flash' | 'image' | 'other'; label: string } {
     const lower = id.toLowerCase();
     if (lower.includes('image')) return { tier: 'image', label: 'Image' };
-    if (lower.includes('pro')) return { tier: 'pro', label: 'Pro' };
-    if (lower.includes('flash') || lower.includes('lite')) return { tier: 'flash', label: 'Flash' };
+    if (lower.includes('pro') || lower.includes('argon') || lower.includes('carbon') || lower.includes('neon')) return { tier: 'pro', label: 'Pro' };
+    if (lower.includes('flash') || lower.includes('lite') || lower.includes('hydrogen')) return { tier: 'flash', label: 'Flash' };
     return { tier: 'other', label: 'Standard' };
 }
 
-const FAMILY_ORDER = ['Gemini 3', 'Gemini 2.5', 'Gemini 4', 'Claude', 'Other'];
+const FAMILY_ORDER = ['Gemini 4', 'Gemini 3', 'Gemini 2.5', 'Claude', 'Other'];
 
 const PinnedQuotaModels = ({ config, onChange }: PinnedQuotaModelsProps) => {
     const { t } = useTranslation();

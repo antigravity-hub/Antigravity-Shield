@@ -13,8 +13,8 @@ export function categorizeModel(name: string): ModelCategory {
     const isGemini = n.startsWith('gemini-');
     const isImage = (isGemini && n.includes('image')) || n.startsWith('image') || n.startsWith('imagen');
     if (isImage) return n.includes('flash') ? 'gemini-flash-image' : 'gemini-pro-image';
-    if (isGemini && (n.includes('argon') || n.includes('pro'))) return 'gemini-pro';
-    if (isGemini && n.includes('flash')) return 'gemini-flash';
+    if (isGemini && (n.includes('argon') || n.includes('carbon') || n.includes('neon') || n.includes('pro'))) return 'gemini-pro';
+    if (isGemini && (n.includes('flash') || n.includes('hydrogen'))) return 'gemini-flash';
     if (n.includes('claude') || n.includes('opus') || n.includes('sonnet') || n.includes('haiku')) return 'claude';
     return 'other';
 }
@@ -29,12 +29,23 @@ const DEFAULT_MODEL_LABELS: Record<string, string> = {
     'gemini-4-argon-high': 'Gemini 4 Argon High',
     'gemini-4-argon-medium': 'Gemini 4 Argon Medium',
     'gemini-4-argon-low': 'Gemini 4 Argon Low',
+    'gemini-4-carbon': 'Gemini 4 Carbon',
+    'gemini-4-carbon-high': 'Gemini 4 Carbon High',
+    'gemini-4-carbon-medium': 'Gemini 4 Carbon Medium',
+    'gemini-4-carbon-low': 'Gemini 4 Carbon Low',
+    'gemini-4-neon': 'Gemini 4 Neon',
+    'gemini-4-neon-high': 'Gemini 4 Neon High',
+    'gemini-4-neon-medium': 'Gemini 4 Neon Medium',
+    'gemini-4-neon-low': 'Gemini 4 Neon Low',
+    'gemini-4-neon-xhigh': 'Gemini 4 Neon XHigh',
+    'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+    'gemini-4-hydrogen-high': 'Gemini 4 Hydrogen High',
+    'gemini-4-hydrogen-medium': 'Gemini 4 Hydrogen Medium',
+    'gemini-4-hydrogen-low': 'Gemini 4 Hydrogen Low',
+    'gemini-4-hydrogen-xhigh': 'Gemini 4 Hydrogen XHigh',
     'gemini-4-flash': 'Gemini 4 Flash',
     'gemini-4-flash-thinking': 'Gemini 4 Flash (Thinking)',
     'gemini-4.0-flash': 'Gemini 4 Flash',
-    'gemini-3.8-flash': 'Gemini 3.8 Flash',
-    'gemini-3.8-flash-tiered': 'Gemini 3.8 Flash',
-    'gemini-3.8-flash-thinking': 'Gemini 3.8 Flash (Thinking)',
     'gemini-pro-agent': 'Gemini 3.1 Pro (High)',
     'gemini-3.1-pro-high': 'Gemini 3.1 Pro High',
     'gemini-3-pro-high': 'Gemini 3.1 Pro High',
@@ -42,12 +53,18 @@ const DEFAULT_MODEL_LABELS: Record<string, string> = {
     'gemini-3.1-pro-low': 'Gemini 3.1 Pro Low',
     'gemini-3-pro-low': 'Gemini 3.1 Pro Low',
     'gemini-2.5-pro': 'Gemini 2.5 Pro',
-    'gemini-3-flash-agent': 'Gemini 3.8 Flash (High)',
+    'gemini-3-flash-agent': 'Gemini 3 Flash (High)',
     'gemini-3.1-flash': 'Gemini 3.1 Flash',
-    'gemini-3-flash': 'Gemini 3.8 Flash',
+    'gemini-3-flash': 'Gemini 3 Flash',
     'gemini-2.5-flash': 'Gemini 2.5 Flash',
     'gemini-3.1-flash-image': 'Gemini 3.1 Flash Image',
     'gemini-3-pro-image': 'Gemini 3 Image',
+    'claude-sonnet-5-5-high': 'Claude Sonnet 5.5 High',
+    'claude-sonnet-5-5-medium': 'Claude Sonnet 5.5 Medium',
+    'claude-sonnet-5-5-low': 'Claude Sonnet 5.5 Low',
+    'claude-opus-5-5-high': 'Claude Opus 5.5 High',
+    'claude-opus-5-5-medium': 'Claude Opus 5.5 Medium',
+    'claude-opus-5-5-low': 'Claude Opus 5.5 Low',
     'claude-sonnet-4-6': 'Claude Sonnet 4.6 (Thinking)',
     'claude-opus-4-6-thinking': 'Claude Opus 4.6 (Thinking)',
     'claude-sonnet-4-5': 'Claude Sonnet 4.5 (Thinking)',
@@ -200,8 +217,8 @@ export function extractModelScore(name: string): number {
 
     // 预设或特定 agent 映射基准（优先绑定已知旗舰主力映射）
     let baseVersion = 0;
-    if (n === 'gemini-3-flash' || n === 'gemini-3.8-flash' || n === 'gemini-3.8-flash-tiered' || n === 'gemini-flash' || n === 'gemini-flash-agent') {
-        baseVersion = 3.8;
+    if (n === 'gemini-3-flash' || n === 'gemini-flash' || n === 'gemini-flash-agent') {
+        baseVersion = 3.0;
     } else if (n === 'gemini-3-pro' || n === 'gemini-3-pro-high' || n === 'gemini-3.1-pro' || n === 'gemini-3.1-pro-high' || n === 'gemini-pro-agent' || n === 'gemini-pro') {
         baseVersion = 3.1;
     } else {
@@ -217,8 +234,8 @@ export function extractModelScore(name: string): number {
 
     // 质量/规格梯度加权 (High / Tiered > Medium > Normal > Agent > Low/Lite)
     let tierBonus = 0.05;
-    if (n.includes('high') || n.includes('tiered')) {
-        tierBonus = 0.08;
+    if (n.includes('xhigh') || n.includes('high') || n.includes('tiered')) {
+        tierBonus = n.includes('xhigh') ? 0.09 : 0.08;
     } else if (n.includes('medium')) {
         tierBonus = 0.06;
     } else if (n.includes('agent')) {
@@ -332,9 +349,11 @@ export function resolveQuotaModels<T extends { name: string }>(
 
         const isImage = category === 'gemini-pro-image' || category === 'gemini-flash-image';
 
-        // Exact-match first: a pinned id that names a real quota model must render
-        // that model, not collapse into its category slot.
-        const exact = !isImage
+        // Exact-match first: a pinned id that names a discrete quota model must render
+        // that model, not collapse into its category slot. Generic base buckets (like
+        // gemini-3-flash or gemini-3-pro-high) upgrade to the highest available model
+        // in their category (e.g., Gemini 4 Hydrogen / Carbon / Neon).
+        const exact = !isImage && !isBaseQuotaBucket(normalizedId)
             ? models?.find(m => m.name.trim().toLowerCase() === normalizedId)
             : undefined;
         if (exact) {
