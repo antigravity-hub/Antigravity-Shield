@@ -3,6 +3,11 @@
 > Complete version history for Antigravity Shield. Return to project home at [README.md](README.md) | [English Documentation](README_EN.md).
 
 *   **Version History**:
+    *   **v6.8.0 (2026-12-12)**:
+        -   **Dual-Target Isolation & Non-Disruptive Hot-Swap**: Introduced isolated routing and target-aware credential synchronization for Antigravity IDE and Antigravity Platform, enabling concurrent multi-target operation and seamless account switching without interrupting active agents.
+        -   **Probe-First Account Health & Quota Resilience**: Decoupled transient HTTP 429/503 overload states from identity verification blocks, added probe-first account rechecks, refined g1-plus and Pro/Trial tier classification, and hardened anti-deadlock proxy rotation.
+        -   **Memory Optimizer & Adaptive UI Telemetry**: Integrated 1-click Antigravity RAM purge with live process working-set telemetry, chromatic project fingerprinting with an interactive pulse strip, and enhanced Persian RTL/BiDi typography across IDE and Platform chat surfaces.
+        -   **Verification & Appeal Ergonomics**: Surfaced direct Submit Appeal actions for 403 TOS-restricted accounts and enforced high-contrast white backgrounds on verification QR modals.
     *   **v6.5.0 (2026-10-25)**:
         -   **Platform 2.0+ Active Account Auto-Detection**: Dynamic non-locking inspection of Antigravity Platform database (`state.vscdb`) parsing both `antigravityAuthStatus` JSON credentials and protobuf `antigravityUnifiedStateSync.userStatus` with SQLITE_OPEN_URI read-only locks, ensuring seamless active account synchronization across Platform and IDE targets.
         -   **Google Baseline Quota Lockout Guard (429 RESOURCE_EXHAUSTED)**: Gracefully handles Google baseline quota exhaustion by marking account models as depleted with an automatic 4-hour cooldown reset timestamp, eliminating error cascade loops.
