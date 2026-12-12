@@ -185,13 +185,27 @@ impl SystemIntegration for DesktopIntegration {
         }
 
         // ====================================================================
-        // TARGET 2: ANTIGRAVITY PLATFORM (Non-disruptive hot-swap, ZERO kill/restart)
+        // TARGET 2: ANTIGRAVITY PLATFORM (Isolated process restart, IDE protected)
         // ====================================================================
         let target_platform = Some("platform");
         let was_running = process::is_antigravity_running(target_platform);
         let ide_running = process::is_antigravity_running(Some("ide"));
 
-        // 1. Keyring Isolation: Do NOT overwrite the shared system keyring (`gemini`/`antigravity`)
+        // 1. Close running Platform process before mutating state.vscdb so Electron reloads the new account
+        //    (close_antigravity(Some("platform")) strictly targets Platform PIDs and never touches IDE)
+        if was_running {
+            crate::modules::logger::log_info(
+                "[Desktop] Antigravity Platform is currently running. Closing Platform before account injection...",
+            );
+            if let Err(e) = process::close_antigravity(10, target_platform) {
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] Platform graceful close warning: {}",
+                    e
+                ));
+            }
+        }
+
+        // 2. Keyring Isolation: Do NOT overwrite the shared system keyring (`gemini`/`antigravity`)
         // while Antigravity IDE is running, because IDE's `agy.exe --app_data_dir=antigravity`
         // shares that credential slot and can abort active IDE agent streams on mutation.
         if !ide_running {
@@ -241,9 +255,22 @@ impl SystemIntegration for DesktopIntegration {
         // 4. Update app_storage.json for platform
         let _ = db::update_app_storage_email(&account.email, target_platform);
 
-        // 5. Notification & Tray (ZERO kill, ZERO restart — Dual-Port Ingress 8765 routes immediately)
+        // 5. Restart Platform if it was running so Electron loads the newly injected account
+        if was_running {
+            crate::modules::logger::log_info(
+                "[Desktop] Restarting Antigravity Platform with new account...",
+            );
+            if let Err(e) = process::start_antigravity(target_platform) {
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] Failed to restart Antigravity Platform: {}",
+                    e
+                ));
+            }
+        }
+
+        // 6. Notification & Tray
         let notif_body = if was_running {
-            format!("⚡ Switched to {} (Hot-Swap)", account.email)
+            format!("⚡ Switched to {} (Reloaded)", account.email)
         } else {
             format!("⚡ Switched to {}", account.email)
         };
