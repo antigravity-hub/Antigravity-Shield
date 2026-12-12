@@ -3,6 +3,10 @@
 > Complete version history for Antigravity Shield. Return to project home at [README.md](README.md) | [English Documentation](README_EN.md).
 
 *   **Version History**:
+    *   **v6.9.0 (2026-12-12)**:
+        -   **Accurate Multi-Provider Token Accounting**: Fixed streaming response token capture so final output and cached token counts are never locked at initial partial values, normalized cached input accounting across Anthropic/Claude, Gemini, and OpenAI formats, and eliminated transcript double-counting and synthetic cache estimates.
+        -   **Thinking Tokens & AI Studio Cost/Savings Analytics**: Added dedicated reasoning/thinking token tracking, real-time USD cost estimation and prompt-cache savings calculation aligned with Google AI Studio pricing across hourly, daily, weekly, monthly, yearly, and custom views, plus a new Tokens vs. Cost ($) trend toggle and upgraded KPI dashboard.
+        -   **Next-Gen Model Catalog & Normalization**: Added full support and family grouping for Gemini 4 Hydrogen/Carbon/Neon/Argon and Claude 5.5 Opus/Sonnet, retiring legacy 3.8 Flash entries.
     *   **v6.8.1 (2026-12-12)**:
         -   **Depleted Model & 5H Session Exhaustion UI Clarity**: Fixed an issue where depleted model quota rows (`0%`) without a future reset timestamp rendered a misleading `Ready` checkmark (`QuotaItem`, `AccountRow`); they now display `N/A` until a reset window is active.
         -   **5H vs Weekly Exhaustion Differentiation**: Distinguished 5-hour rolling session exhaustion from full weekly depletion across account badges, cards, and switch tooltips (`getAccountExhaustionKind`), so accounts with remaining weekly quota accurately indicate 5-hour session depletion rather than claiming weekly quota exhaustion.
