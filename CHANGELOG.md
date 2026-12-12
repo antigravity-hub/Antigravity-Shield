@@ -3,6 +3,8 @@
 > Complete version history for Antigravity Shield. Return to project home at [README.md](README.md) | [English Documentation](README_EN.md).
 
 *   **Version History**:
+    *   **v6.9.1 (2026-12-12)**:
+        -   **Antigravity Platform Account Switch Reload**: Fixed an issue where switching accounts for Antigravity Platform updated disk credentials without reloading the running Platform window; Platform now performs an isolated graceful restart on switch while keeping active Antigravity IDE sessions and shared keyring untouched.
     *   **v6.9.0 (2026-12-12)**:
         -   **Accurate Multi-Provider Token Accounting**: Fixed streaming response token capture so final output and cached token counts are never locked at initial partial values, normalized cached input accounting across Anthropic/Claude, Gemini, and OpenAI formats, and eliminated transcript double-counting and synthetic cache estimates.
         -   **Thinking Tokens & AI Studio Cost/Savings Analytics**: Added dedicated reasoning/thinking token tracking, real-time USD cost estimation and prompt-cache savings calculation aligned with Google AI Studio pricing across hourly, daily, weekly, monthly, yearly, and custom views, plus a new Tokens vs. Cost ($) trend toggle and upgraded KPI dashboard.
