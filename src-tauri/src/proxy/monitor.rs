@@ -25,6 +25,8 @@ pub struct ProxyRequestLog {
     pub input_tokens: Option<u32>,
     pub output_tokens: Option<u32>,
     pub cached_tokens: Option<u32>,
+    #[serde(default)]
+    pub thinking_tokens: Option<u32>,
     pub protocol: Option<String>, // 协议type: "openai", "anthropic", "gemini"
     pub username: Option<String>, // User token username
 }
@@ -94,9 +96,17 @@ impl ProxyMonitor {
                 .clone()
                 .unwrap_or_else(|| "unknown".to_string());
             let cached = log.cached_tokens.unwrap_or(0);
+            let thinking = log.thinking_tokens.unwrap_or(0);
             tokio::task::spawn_blocking(move || {
-                if let Err(e) = crate::modules::token_stats::record_usage(
-                    &account, &model, input, output, cached,
+                if let Err(e) = crate::modules::token_stats::record_usage_with_thinking(
+                    &account,
+                    &model,
+                    input,
+                    output,
+                    cached,
+                    thinking,
+                    "Antigravity IDE",
+                    None,
                 ) {
                     tracing::debug!("Failed to record token stats: {}", e);
                 }
@@ -176,6 +186,7 @@ impl ProxyMonitor {
                 input_tokens: log.input_tokens,
                 output_tokens: log.output_tokens,
                 cached_tokens: log.cached_tokens,
+                thinking_tokens: log.thinking_tokens,
                 protocol: log.protocol.clone(),
                 username: log.username.clone(),
             };

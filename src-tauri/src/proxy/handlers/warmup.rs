@@ -334,6 +334,7 @@ pub async fn handle_warmup(
                 input_tokens: Some(0),
                 output_tokens: Some(0),
                 cached_tokens: None,
+                thinking_tokens: None,
                 protocol: Some("warmup".to_string()),
                 username: None,
             };
@@ -452,6 +453,7 @@ pub async fn handle_warmup(
                 input_tokens: None,
                 output_tokens: None,
                 cached_tokens: None,
+                thinking_tokens: None,
                 protocol: Some("warmup".to_string()),
                 username: None,
             };

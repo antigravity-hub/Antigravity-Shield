@@ -12,8 +12,11 @@ pub struct TokenStatsAggregated {
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
     pub total_cached_tokens: u64,
+    pub total_thinking_tokens: u64,
     pub total_tokens: u64,
     pub request_count: u64,
+    pub estimated_cost_usd: f64,
+    pub cache_savings_usd: f64,
 }
 
 /// Per-account token statistics
@@ -23,8 +26,11 @@ pub struct AccountTokenStats {
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
     pub total_cached_tokens: u64,
+    pub total_thinking_tokens: u64,
     pub total_tokens: u64,
     pub request_count: u64,
+    pub estimated_cost_usd: f64,
+    pub cache_savings_usd: f64,
 }
 
 /// Summary statistics
@@ -33,9 +39,12 @@ pub struct TokenStatsSummary {
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
     pub total_cached_tokens: u64,
+    pub total_thinking_tokens: u64,
     pub total_tokens: u64,
     pub total_requests: u64,
     pub unique_accounts: u64,
+    pub estimated_cost_usd: f64,
+    pub cache_savings_usd: f64,
 }
 
 /// Per-model token statistics
@@ -45,8 +54,63 @@ pub struct ModelTokenStats {
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
     pub total_cached_tokens: u64,
+    pub total_thinking_tokens: u64,
     pub total_tokens: u64,
     pub request_count: u64,
+    pub estimated_cost_usd: f64,
+    pub cache_savings_usd: f64,
+}
+
+/// Per-million-token pricing rates in USD: (input_per_1m, output_per_1m, cached_per_1m)
+/// Aligned with Google AI Studio pricing (https://aistudio.google.com/docs/pricing)
+/// and standard Anthropic/OpenAI rates for cross-provider visibility.
+pub fn get_model_pricing_per_1m(model: &str) -> (f64, f64, f64) {
+    let family = normalize_model_family(model).to_lowercase();
+    if family.contains("carbon") || family.contains("argon") || family == "gemini 4 pro" || family == "gemini 4 pro (agent)" {
+        (4.00, 20.00, 0.20)
+    } else if family.contains("neon") {
+        (3.00, 15.00, 0.15)
+    } else if family.contains("hydrogen") || family == "gemini 4 flash" || family == "gemini 4 flash (agent)" || family == "gemini 4" {
+        (1.50, 7.50, 0.075)
+    } else if family.contains("3.8 flash") || family.contains("3.7 flash") || family.contains("3.6 flash") || family.contains("3 flash") {
+        (0.75, 3.75, 0.075)
+    } else if family.contains("3.5 flash") || family.contains("3.1 flash") || family.contains("2.5 flash") || family.contains("2.0 flash") || family.contains("1.5 flash") || family.contains("gemini auto") || family == "gemini flash" {
+        (0.30, 2.50, 0.03)
+    } else if family.contains("3.1 pro") || family.contains("2.5 pro") || family.contains("2.0 pro") || family.contains("1.5 pro") || family.contains("gemini pro") {
+        (2.00, 12.00, 0.20)
+    } else if family.contains("claude") && family.contains("opus") {
+        (5.00, 25.00, 0.50)
+    } else if family.contains("claude") && family.contains("haiku") {
+        (0.80, 4.00, 0.08)
+    } else if family.contains("claude") {
+        (3.00, 15.00, 0.30)
+    } else if family.contains("deepseek") {
+        (0.27, 1.10, 0.07)
+    } else if family.contains("gpt") || family.contains("openai") {
+        (2.50, 10.00, 1.25)
+    } else {
+        (1.50, 7.50, 0.075)
+    }
+}
+
+/// Compute `(estimated_cost_usd, cache_savings_usd)` for a single request or bucket.
+/// `input_tokens` is total input tokens (uncached + cached); output_tokens includes thinking tokens.
+pub fn estimate_usage_cost_usd(
+    model: &str,
+    input_tokens: u64,
+    output_tokens: u64,
+    cached_tokens: u64,
+) -> (f64, f64) {
+    let (in_rate, out_rate, cache_rate) = get_model_pricing_per_1m(model);
+    let billed_cached = cached_tokens.min(input_tokens);
+    let uncached_in = input_tokens.saturating_sub(billed_cached);
+
+    let cost = (uncached_in as f64 * in_rate
+        + billed_cached as f64 * cache_rate
+        + output_tokens as f64 * out_rate)
+        / 1_000_000.0;
+    let savings = (billed_cached as f64 * (in_rate - cache_rate).max(0.0)) / 1_000_000.0;
+    (cost, savings)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -457,9 +521,115 @@ pub fn init_db() -> Result<(), String> {
         "token_usage",
         "source TEXT NOT NULL DEFAULT 'Antigravity IDE'",
     )?;
+    add_column_if_missing(
+        &conn,
+        "token_usage",
+        "thinking_tokens INTEGER NOT NULL DEFAULT 0",
+    )?;
+    add_column_if_missing(
+        &conn,
+        "token_usage",
+        "estimated_cost_usd REAL NOT NULL DEFAULT 0.0",
+    )?;
+    add_column_if_missing(
+        &conn,
+        "token_usage",
+        "cache_savings_usd REAL NOT NULL DEFAULT 0.0",
+    )?;
+    add_column_if_missing(
+        &conn,
+        "token_stats_hourly",
+        "total_thinking_tokens INTEGER NOT NULL DEFAULT 0",
+    )?;
+    add_column_if_missing(
+        &conn,
+        "token_stats_hourly",
+        "estimated_cost_usd REAL NOT NULL DEFAULT 0.0",
+    )?;
+    add_column_if_missing(
+        &conn,
+        "token_stats_hourly",
+        "cache_savings_usd REAL NOT NULL DEFAULT 0.0",
+    )?;
 
     let _ = sanitize_legacy_data(&conn);
+    let _ = backfill_cost_estimates(&conn);
 
+    Ok(())
+}
+
+fn rebuild_hourly_stats_table(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM token_stats_hourly", [])
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO token_stats_hourly (
+            hour_bucket, account_email,
+            total_input_tokens, total_output_tokens, total_cached_tokens, total_thinking_tokens,
+            total_tokens, request_count, estimated_cost_usd, cache_savings_usd
+         )
+         SELECT strftime('%Y-%m-%d %H:00', datetime(timestamp, 'unixepoch', 'localtime')) as hour_bucket,
+                account_email,
+                SUM(input_tokens),
+                SUM(output_tokens),
+                SUM(cached_tokens),
+                SUM(thinking_tokens),
+                SUM(total_tokens),
+                COUNT(*),
+                SUM(estimated_cost_usd),
+                SUM(cache_savings_usd)
+         FROM token_usage
+         GROUP BY hour_bucket, account_email",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// One-time backfill for legacy rows missing estimated_cost_usd
+fn backfill_cost_estimates(conn: &Connection) -> Result<(), String> {
+    let pending: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM token_usage WHERE estimated_cost_usd = 0.0 AND total_tokens > 0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if pending == 0 {
+        return Ok(());
+    }
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, model, input_tokens, output_tokens, cached_tokens
+             FROM token_usage
+             WHERE estimated_cost_usd = 0.0 AND total_tokens > 0",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows: Vec<(i64, String, u64, u64, u64)> = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .collect();
+
+    if !rows.is_empty() {
+        let mut update_stmt = conn
+            .prepare("UPDATE token_usage SET estimated_cost_usd = ?1, cache_savings_usd = ?2 WHERE id = ?3")
+            .map_err(|e| e.to_string())?;
+        for (id, model, inp, out, cached) in rows {
+            let (cost, savings) = estimate_usage_cost_usd(&model, inp, out, cached);
+            let _ = update_stmt.execute(params![cost, savings, id]);
+        }
+        let _ = rebuild_hourly_stats_table(conn);
+    }
     Ok(())
 }
 
@@ -497,21 +667,88 @@ pub fn sanitize_legacy_data(conn: &Connection) -> Result<(), String> {
 
     // Rebuild hourly aggregation if any corrupt rows were deleted so summary/hourly/daily stay in sync
     if deleted_rows > 0 {
-        let _ = conn.execute("DELETE FROM token_stats_hourly", []);
-        let _ = conn.execute(
-            "INSERT INTO token_stats_hourly (hour_bucket, account_email, total_input_tokens, total_output_tokens, total_cached_tokens, total_tokens, request_count)
-             SELECT strftime('%Y-%m-%d %H:00', datetime(timestamp, 'unixepoch', 'localtime')) as hour_bucket,
-                    account_email,
-                    SUM(input_tokens),
-                    SUM(output_tokens),
-                    SUM(cached_tokens),
-                    SUM(total_tokens),
-                    COUNT(*)
-             FROM token_usage
-             GROUP BY hour_bucket, account_email",
-            [],
-        );
+        let _ = rebuild_hourly_stats_table(conn);
     }
+
+    Ok(())
+}
+
+/// Record token usage with thinking tokens, source, and optional explicit timestamp
+pub fn record_usage_with_thinking(
+    account_email: &str,
+    model: &str,
+    input_tokens: u32,
+    output_tokens: u32,
+    cached_tokens: u32,
+    thinking_tokens: u32,
+    source: &str,
+    timestamp_opt: Option<i64>,
+) -> Result<(), String> {
+    let conn = connect_db()?;
+    let timestamp = timestamp_opt.unwrap_or_else(|| chrono::Local::now().timestamp());
+    let total_tokens = u64::from(input_tokens) + u64::from(output_tokens);
+    let (cost_usd, savings_usd) = estimate_usage_cost_usd(
+        model,
+        u64::from(input_tokens),
+        u64::from(output_tokens),
+        u64::from(cached_tokens),
+    );
+
+    // Insert into raw usage table with source, thinking_tokens, and cost
+    conn.execute(
+        "INSERT INTO token_usage (
+            timestamp, account_email, model, input_tokens, output_tokens,
+            cached_tokens, thinking_tokens, total_tokens, source, estimated_cost_usd, cache_savings_usd
+         )
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            timestamp,
+            account_email,
+            model,
+            input_tokens,
+            output_tokens,
+            cached_tokens,
+            thinking_tokens,
+            total_tokens,
+            source,
+            cost_usd,
+            savings_usd
+        ],
+    ).map_err(|e| e.to_string())?;
+
+    let dt = chrono::DateTime::from_timestamp(timestamp, 0)
+        .unwrap_or_else(chrono::Utc::now)
+        .with_timezone(&chrono::Local);
+    let hour_bucket = dt.format("%Y-%m-%d %H:00").to_string();
+
+    conn.execute(
+        "INSERT INTO token_stats_hourly (
+            hour_bucket, account_email,
+            total_input_tokens, total_output_tokens, total_cached_tokens, total_thinking_tokens,
+            total_tokens, request_count, estimated_cost_usd, cache_savings_usd
+         )
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)
+         ON CONFLICT(hour_bucket, account_email) DO UPDATE SET
+            total_input_tokens = total_input_tokens + ?3,
+            total_output_tokens = total_output_tokens + ?4,
+            total_cached_tokens = total_cached_tokens + ?5,
+            total_thinking_tokens = total_thinking_tokens + ?6,
+            total_tokens = total_tokens + ?7,
+            request_count = request_count + 1,
+            estimated_cost_usd = estimated_cost_usd + ?8,
+            cache_savings_usd = cache_savings_usd + ?9",
+        params![
+            hour_bucket,
+            account_email,
+            input_tokens,
+            output_tokens,
+            cached_tokens,
+            thinking_tokens,
+            total_tokens,
+            cost_usd,
+            savings_usd
+        ],
+    ).map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -526,35 +763,16 @@ pub fn record_usage_full(
     source: &str,
     timestamp_opt: Option<i64>,
 ) -> Result<(), String> {
-    let conn = connect_db()?;
-    let timestamp = timestamp_opt.unwrap_or_else(|| chrono::Local::now().timestamp());
-    let total_tokens = u64::from(input_tokens) + u64::from(output_tokens);
-
-    // Insert into raw usage table with source
-    conn.execute(
-        "INSERT INTO token_usage (timestamp, account_email, model, input_tokens, output_tokens, cached_tokens, total_tokens, source)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![timestamp, account_email, model, input_tokens, output_tokens, cached_tokens, total_tokens, source],
-    ).map_err(|e| e.to_string())?;
-
-    let dt = chrono::DateTime::from_timestamp(timestamp, 0)
-        .unwrap_or_else(chrono::Utc::now)
-        .with_timezone(&chrono::Local);
-    let hour_bucket = dt.format("%Y-%m-%d %H:00").to_string();
-
-    conn.execute(
-        "INSERT INTO token_stats_hourly (hour_bucket, account_email, total_input_tokens, total_output_tokens, total_cached_tokens, total_tokens, request_count)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
-         ON CONFLICT(hour_bucket, account_email) DO UPDATE SET
-            total_input_tokens = total_input_tokens + ?3,
-            total_output_tokens = total_output_tokens + ?4,
-            total_cached_tokens = total_cached_tokens + ?5,
-            total_tokens = total_tokens + ?6,
-            request_count = request_count + 1",
-        params![hour_bucket, account_email, input_tokens, output_tokens, cached_tokens, total_tokens],
-    ).map_err(|e| e.to_string())?;
-
-    Ok(())
+    record_usage_with_thinking(
+        account_email,
+        model,
+        input_tokens,
+        output_tokens,
+        cached_tokens,
+        0,
+        source,
+        timestamp_opt,
+    )
 }
 
 /// Record token usage from a request
@@ -588,8 +806,11 @@ pub fn get_hourly_stats(hours: i64) -> Result<Vec<TokenStatsAggregated>, String>
                 SUM(total_input_tokens) as input, 
                 SUM(total_output_tokens) as output,
                 SUM(total_cached_tokens) as cached,
+                SUM(total_thinking_tokens) as thinking,
                 SUM(total_tokens) as total,
-                SUM(request_count) as count
+                SUM(request_count) as count,
+                COALESCE(SUM(estimated_cost_usd), 0.0) as cost,
+                COALESCE(SUM(cache_savings_usd), 0.0) as savings
          FROM token_stats_hourly 
          WHERE hour_bucket >= ?1
          GROUP BY hour_bucket
@@ -604,8 +825,11 @@ pub fn get_hourly_stats(hours: i64) -> Result<Vec<TokenStatsAggregated>, String>
                 total_input_tokens: row.get(1)?,
                 total_output_tokens: row.get(2)?,
                 total_cached_tokens: row.get(3)?,
-                total_tokens: row.get(4)?,
-                request_count: row.get(5)?,
+                total_thinking_tokens: row.get(4)?,
+                total_tokens: row.get(5)?,
+                request_count: row.get(6)?,
+                estimated_cost_usd: row.get(7)?,
+                cache_savings_usd: row.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -629,8 +853,11 @@ pub fn get_daily_stats(days: i64) -> Result<Vec<TokenStatsAggregated>, String> {
                 SUM(total_input_tokens) as input, 
                 SUM(total_output_tokens) as output,
                 SUM(total_cached_tokens) as cached,
+                SUM(total_thinking_tokens) as thinking,
                 SUM(total_tokens) as total,
-                SUM(request_count) as count
+                SUM(request_count) as count,
+                COALESCE(SUM(estimated_cost_usd), 0.0) as cost,
+                COALESCE(SUM(cache_savings_usd), 0.0) as savings
          FROM token_stats_hourly 
          WHERE substr(hour_bucket, 1, 10) >= ?1
          GROUP BY day_bucket
@@ -645,8 +872,11 @@ pub fn get_daily_stats(days: i64) -> Result<Vec<TokenStatsAggregated>, String> {
                 total_input_tokens: row.get(1)?,
                 total_output_tokens: row.get(2)?,
                 total_cached_tokens: row.get(3)?,
-                total_tokens: row.get(4)?,
-                request_count: row.get(5)?,
+                total_thinking_tokens: row.get(4)?,
+                total_tokens: row.get(5)?,
+                request_count: row.get(6)?,
+                estimated_cost_usd: row.get(7)?,
+                cache_savings_usd: row.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -670,8 +900,11 @@ pub fn get_weekly_stats(weeks: i64) -> Result<Vec<TokenStatsAggregated>, String>
                 SUM(input_tokens) as input, 
                 SUM(output_tokens) as output,
                 SUM(cached_tokens) as cached,
+                SUM(thinking_tokens) as thinking,
                 SUM(total_tokens) as total,
-                COUNT(*) as count
+                COUNT(*) as count,
+                COALESCE(SUM(estimated_cost_usd), 0.0) as cost,
+                COALESCE(SUM(cache_savings_usd), 0.0) as savings
          FROM token_usage 
          WHERE timestamp >= ?1
          GROUP BY week_bucket
@@ -686,8 +919,11 @@ pub fn get_weekly_stats(weeks: i64) -> Result<Vec<TokenStatsAggregated>, String>
                 total_input_tokens: row.get(1)?,
                 total_output_tokens: row.get(2)?,
                 total_cached_tokens: row.get(3)?,
-                total_tokens: row.get(4)?,
-                request_count: row.get(5)?,
+                total_thinking_tokens: row.get(4)?,
+                total_tokens: row.get(5)?,
+                request_count: row.get(6)?,
+                estimated_cost_usd: row.get(7)?,
+                cache_savings_usd: row.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -711,8 +947,11 @@ pub fn get_account_stats(hours: i64) -> Result<Vec<AccountTokenStats>, String> {
                 SUM(total_input_tokens) as input, 
                 SUM(total_output_tokens) as output,
                 SUM(total_cached_tokens) as cached,
+                SUM(total_thinking_tokens) as thinking,
                 SUM(total_tokens) as total,
-                SUM(request_count) as count
+                SUM(request_count) as count,
+                COALESCE(SUM(estimated_cost_usd), 0.0) as cost,
+                COALESCE(SUM(cache_savings_usd), 0.0) as savings
          FROM token_stats_hourly 
          WHERE hour_bucket >= ?1
          GROUP BY account_email
@@ -727,8 +966,11 @@ pub fn get_account_stats(hours: i64) -> Result<Vec<AccountTokenStats>, String> {
                 total_input_tokens: row.get(1)?,
                 total_output_tokens: row.get(2)?,
                 total_cached_tokens: row.get(3)?,
-                total_tokens: row.get(4)?,
-                request_count: row.get(5)?,
+                total_thinking_tokens: row.get(4)?,
+                total_tokens: row.get(5)?,
+                request_count: row.get(6)?,
+                estimated_cost_usd: row.get(7)?,
+                cache_savings_usd: row.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -746,13 +988,16 @@ pub fn get_summary_stats(hours: i64) -> Result<TokenStatsSummary, String> {
     let cutoff = chrono::Local::now() - chrono::Duration::hours(hours);
     let cutoff_bucket = cutoff.format("%Y-%m-%d %H:00").to_string();
 
-    let (total_input, total_output, total_cached, total, requests): (u64, u64, u64, u64, u64) =
+    let (total_input, total_output, total_cached, total_thinking, total, requests, estimated_cost_usd, cache_savings_usd): (u64, u64, u64, u64, u64, u64, f64, f64) =
         conn.query_row(
             "SELECT COALESCE(SUM(total_input_tokens), 0),
                 COALESCE(SUM(total_output_tokens), 0),
                 COALESCE(SUM(total_cached_tokens), 0),
+                COALESCE(SUM(total_thinking_tokens), 0),
                 COALESCE(SUM(total_tokens), 0),
-                COALESCE(SUM(request_count), 0)
+                COALESCE(SUM(request_count), 0),
+                COALESCE(SUM(estimated_cost_usd), 0.0),
+                COALESCE(SUM(cache_savings_usd), 0.0)
          FROM token_stats_hourly 
          WHERE hour_bucket >= ?1",
             [&cutoff_bucket],
@@ -763,6 +1008,9 @@ pub fn get_summary_stats(hours: i64) -> Result<TokenStatsSummary, String> {
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
                 ))
             },
         )
@@ -780,9 +1028,12 @@ pub fn get_summary_stats(hours: i64) -> Result<TokenStatsSummary, String> {
         total_input_tokens: total_input,
         total_output_tokens: total_output,
         total_cached_tokens: total_cached,
+        total_thinking_tokens: total_thinking,
         total_tokens: total,
         total_requests: requests,
         unique_accounts,
+        estimated_cost_usd,
+        cache_savings_usd,
     })
 }
 
@@ -845,8 +1096,11 @@ pub fn get_model_stats(hours: i64) -> Result<Vec<ModelTokenStats>, String> {
                 SUM(input_tokens) as input,
                 SUM(output_tokens) as output,
                 SUM(cached_tokens) as cached,
+                SUM(thinking_tokens) as thinking,
                 SUM(total_tokens) as total,
-                COUNT(*) as count
+                COUNT(*) as count,
+                COALESCE(SUM(estimated_cost_usd), 0.0) as cost,
+                COALESCE(SUM(cache_savings_usd), 0.0) as savings
          FROM token_usage
          WHERE timestamp >= ?1
          GROUP BY model
@@ -861,8 +1115,11 @@ pub fn get_model_stats(hours: i64) -> Result<Vec<ModelTokenStats>, String> {
                 total_input_tokens: row.get(1)?,
                 total_output_tokens: row.get(2)?,
                 total_cached_tokens: row.get(3)?,
-                total_tokens: row.get(4)?,
-                request_count: row.get(5)?,
+                total_thinking_tokens: row.get(4)?,
+                total_tokens: row.get(5)?,
+                request_count: row.get(6)?,
+                estimated_cost_usd: row.get(7)?,
+                cache_savings_usd: row.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -885,14 +1142,20 @@ pub fn get_model_stats(hours: i64) -> Result<Vec<ModelTokenStats>, String> {
                 total_input_tokens: 0,
                 total_output_tokens: 0,
                 total_cached_tokens: 0,
+                total_thinking_tokens: 0,
                 total_tokens: 0,
                 request_count: 0,
+                estimated_cost_usd: 0.0,
+                cache_savings_usd: 0.0,
             });
         entry.total_input_tokens += stat.total_input_tokens;
         entry.total_output_tokens += stat.total_output_tokens;
         entry.total_cached_tokens += stat.total_cached_tokens;
+        entry.total_thinking_tokens += stat.total_thinking_tokens;
         entry.total_tokens += stat.total_tokens;
         entry.request_count += stat.request_count;
+        entry.estimated_cost_usd += stat.estimated_cost_usd;
+        entry.cache_savings_usd += stat.cache_savings_usd;
     }
 
     let mut result: Vec<ModelTokenStats> = family_map.into_values().collect();

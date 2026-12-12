@@ -308,6 +308,45 @@ fn extract_line_token_counts(json: &Value) -> (u64, u64, u64) {
     (in_t, out_t, cached_t)
 }
 
+/// Extract thinking/reasoning token count from usage fields or fall back to estimating from `thinking` text.
+fn extract_line_thinking_tokens(json: &Value) -> u64 {
+    let usage = json.get("usage");
+    let explicit = usage
+        .and_then(|u| {
+            u.get("thoughtsTokenCount")
+                .or_else(|| u.get("total_thought_tokens"))
+                .or_else(|| u.get("thinking_tokens"))
+                .or_else(|| u.get("reasoning_tokens"))
+                .or_else(|| {
+                    u.get("output_tokens_details")
+                        .and_then(|d| d.get("reasoning_tokens"))
+                })
+                .or_else(|| {
+                    u.get("completion_tokens_details")
+                        .and_then(|d| d.get("reasoning_tokens"))
+                })
+        })
+        .or_else(|| {
+            json.get("thoughtsTokenCount")
+                .or_else(|| json.get("thinking_tokens"))
+                .or_else(|| json.get("reasoning_tokens"))
+        })
+        .and_then(|v| v.as_u64());
+
+    if let Some(t) = explicit {
+        return t;
+    }
+
+    // In Antigravity transcripts, `thinking` holds the model's reasoning text even when
+    // `output_tokens` doesn't split out `thoughtsTokenCount` separately.
+    json.get("thinking")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| ((s.len() as f64) / 3.8).ceil() as u64)
+        .unwrap_or(0)
+}
+
 /// Normalize transcript line input_tokens to total input tokens (including cached tokens)
 /// when the transcript reports uncached `input_tokens` separately from `cache_read_tokens`.
 fn normalize_transcript_total_input(json: &Value, raw_in: u64, cached_t: u64) -> u64 {
@@ -445,10 +484,10 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
             let mut lines_processed = 0;
             let mut has_real_planner_input = false;
             let mut transcript_model: Option<String> = None;
-            // Accumulate real API-reported tokens and fallback text-estimated input separately
+            // Accumulate real API-reported tokens (in, out, cached, thinking) and fallback text-estimated input separately
             // so USER_INPUT/GENERIC estimates are not double-counted when PLANNER_RESPONSE
             // already reports the full turn's `input_tokens`.
-            let mut bucket_map: std::collections::BTreeMap<i64, (u64, u64, u64)> =
+            let mut bucket_map: std::collections::BTreeMap<i64, (u64, u64, u64, u64)> =
                 std::collections::BTreeMap::new();
             let mut fallback_in_map: std::collections::BTreeMap<i64, u64> =
                 std::collections::BTreeMap::new();
@@ -493,13 +532,14 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
 
                     let (raw_in_t, mut out_t, cached_t) = extract_line_token_counts(&json);
                     let in_t = normalize_transcript_total_input(&json, raw_in_t, cached_t);
+                    let think_t = extract_line_thinking_tokens(&json);
 
                     if stype == Some("USER_INPUT")
                         || stype == Some("USER_EXPLICIT")
                         || source == Some("USER")
                     {
                         if in_t > 0 {
-                            let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                            let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0, 0));
                             entry.0 += in_t;
                             entry.2 += cached_t;
                         } else {
@@ -515,7 +555,7 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                         // Tool outputs are already included in the next PLANNER_RESPONSE's input_tokens.
                         // Only keep a text-length fallback if no PLANNER_RESPONSE reports real input_tokens.
                         if in_t > 0 {
-                            let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                            let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0, 0));
                             entry.0 += in_t;
                             entry.2 += cached_t;
                         } else {
@@ -557,10 +597,11 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                                 ((content_len + thinking_len + tc_len) as f64 / 3.8).ceil() as u64;
                         }
                         let out_val = out_t.max(1);
-                        let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                        let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0, 0));
                         entry.0 += in_t;
                         entry.1 += out_val;
                         entry.2 += cached_t;
+                        entry.3 += think_t;
                     }
                 }
             }
@@ -572,7 +613,7 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
 
                 if !has_real_planner_input {
                     for (bucket_ts, est_in) in fallback_in_map {
-                        let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                        let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0, 0));
                         entry.0 += est_in;
                     }
                 }
@@ -583,13 +624,14 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                     let (meta_model, platform) = get_conversation_metadata(&env_dir, &name);
                     let model = transcript_model.unwrap_or(meta_model);
 
-                    for (bucket_ts, (in_tok, out_tok, raw_cached)) in bucket_map {
-                        if let Err(e) = crate::modules::token_stats::record_usage_full(
+                    for (bucket_ts, (in_tok, out_tok, raw_cached, think_tok)) in bucket_map {
+                        if let Err(e) = crate::modules::token_stats::record_usage_with_thinking(
                             &account_email,
                             &model,
                             in_tok.min(u32::MAX as u64) as u32,
                             out_tok.min(u32::MAX as u64) as u32,
                             raw_cached.min(u32::MAX as u64) as u32,
+                            think_tok.min(u32::MAX as u64) as u32,
                             &platform,
                             Some(bucket_ts),
                         ) {

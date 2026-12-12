@@ -548,6 +548,7 @@ pub async fn monitor_middleware(
         input_tokens: None,
         output_tokens: None,
         cached_tokens: None,
+        thinking_tokens: None,
         protocol,
         username,
     };
@@ -828,6 +829,7 @@ pub async fn monitor_middleware(
                             }
                             if let Some(v) = extract_reasoning_tokens(usage) {
                                 reasoning_tokens = Some(reasoning_tokens.map_or(v, |prev| prev.max(v)));
+                                log.thinking_tokens = reasoning_tokens;
                             }
 
                             if log.input_tokens.is_none() && log.output_tokens.is_none() {
@@ -1015,6 +1017,8 @@ pub async fn monitor_middleware(
                             log.output_tokens = log.output_tokens.or_else(|| extract_output_tokens(usage));
                             log.cached_tokens =
                                 log.cached_tokens.or_else(|| extract_cached_tokens(usage));
+                            log.thinking_tokens =
+                                log.thinking_tokens.or_else(|| extract_reasoning_tokens(usage));
 
                             if log.input_tokens.is_none() && log.output_tokens.is_none() {
                                 log.output_tokens = usage
