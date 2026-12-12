@@ -3,6 +3,9 @@
 > Complete version history for Antigravity Shield. Return to project home at [README.md](README.md) | [English Documentation](README_EN.md).
 
 *   **Version History**:
+    *   **v6.8.1 (2026-12-12)**:
+        -   **Depleted Model & 5H Session Exhaustion UI Clarity**: Fixed an issue where depleted model quota rows (`0%`) without a future reset timestamp rendered a misleading `Ready` checkmark (`QuotaItem`, `AccountRow`); they now display `N/A` until a reset window is active.
+        -   **5H vs Weekly Exhaustion Differentiation**: Distinguished 5-hour rolling session exhaustion from full weekly depletion across account badges, cards, and switch tooltips (`getAccountExhaustionKind`), so accounts with remaining weekly quota accurately indicate 5-hour session depletion rather than claiming weekly quota exhaustion.
     *   **v6.8.0 (2026-12-12)**:
         -   **Dual-Target Isolation & Non-Disruptive Hot-Swap**: Introduced isolated routing and target-aware credential synchronization for Antigravity IDE and Antigravity Platform, enabling concurrent multi-target operation and seamless account switching without interrupting active agents.
         -   **Probe-First Account Health & Quota Resilience**: Decoupled transient HTTP 429/503 overload states from identity verification blocks, added probe-first account rechecks, refined g1-plus and Pro/Trial tier classification, and hardened anti-deadlock proxy rotation.

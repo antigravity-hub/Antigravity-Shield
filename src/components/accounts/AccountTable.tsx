@@ -54,7 +54,7 @@ import { QuotaItem } from './QuotaItem';
 import { WeeklyCountdown } from './WeeklyCountdown';
 import { MODEL_CONFIG, sortModels, getModelProtectionKey, resolveQuotaModels, ensurePinnedImageSelector, getModelShortDisplayName } from '../../config/modelConfig';
 import { categorizeModel } from '../../utils/modelCategory';
-import { getAccountFiveHourReset, isAccountQuotaExhausted } from '../../utils/quota';
+import { getAccountExhaustionKind, getAccountFiveHourReset } from '../../utils/quota';
 import { clusterAccountsByFamily, FamilyGroup } from '../../utils/familyGroup';
 import { cn } from '../../utils/cn';
 import { getValidationBlockedStatusLabel, isValidationBlockedTos } from './accountValidationStatus';
@@ -219,7 +219,8 @@ function SortableAccountRow({
     const { t } = useTranslation();
     const hasAnyActiveTarget = useAccountStore((state) => state.hasAnyActiveTarget);
     const isAnyActive = hasAnyActiveTarget(account.id) || isCurrent;
-    const isExhausted = isAccountQuotaExhausted(account);
+    const exhaustionKind = getAccountExhaustionKind(account);
+    const isExhausted = exhaustionKind !== 'none';
     const {
         attributes,
         listeners,
@@ -349,7 +350,8 @@ function AccountRowContent({
     const isIdeActive = isTargetActiveForAccount(account.id, 'ide');
     const isCliActive = isTargetActiveForAccount(account.id, 'agy');
     const isAnyActive = isPlatformActive || isIdeActive || isCliActive || isCurrent;
-    const isExhausted = isAccountQuotaExhausted(account);
+    const exhaustionKind = getAccountExhaustionKind(account);
+    const isExhausted = exhaustionKind !== 'none';
     const validationBlockedLabel = getValidationBlockedStatusLabel(account.validation_blocked_reason, t);
 
     // Custom label editing state
@@ -584,10 +586,16 @@ function AccountRowContent({
                     {isExhausted && (
                         <span
                             className="px-2 py-0.5 rounded-md bg-slate-200/90 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[10px] font-bold flex items-center gap-1 shadow-sm border border-slate-300/60 dark:border-slate-700/60"
-                            title={t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.')}
+                            title={exhaustionKind === 'five_hour'
+                                ? t('dashboard.velocity_gauge.session_exhausted_title', '5-Hour Session Quota Exhausted (0% Remaining)')
+                                : t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.')}
                         >
                             <Clock className="w-2.5 h-2.5 text-slate-500" />
-                            <span>{t('accounts.exhausted', 'Quota Exhausted')}</span>
+                            <span>
+                                {exhaustionKind === 'five_hour'
+                                    ? t('dashboard.velocity_gauge.session_exhausted_badge', '⏳ 5H Quota Exhausted (0%)').replace(/^⏳\s*/, '')
+                                    : t('accounts.exhausted', 'Quota Exhausted')}
+                            </span>
                         </span>
                     )}
 

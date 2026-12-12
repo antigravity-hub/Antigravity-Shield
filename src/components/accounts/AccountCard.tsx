@@ -15,7 +15,7 @@ import { getLiveLimitForModel } from '../../utils/liveLimit';
 import { AccountActionControls } from './AccountActionControls';
 import { WeeklyCountdown } from './WeeklyCountdown';
 import { useAccountStore } from '../../stores/useAccountStore';
-import { getAccountFiveHourReset, isAccountQuotaExhausted, safeQuotaPercentage } from '../../utils/quota';
+import { getAccountExhaustionKind, getAccountFiveHourReset, safeQuotaPercentage } from '../../utils/quota';
 import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl, isAccountTosViolation } from '../../utils/guideOpener';
 import { copyToClipboard } from '../../utils/clipboard';
 import { showToast } from '../common/ToastContainer';
@@ -57,7 +57,8 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
     const isTargetActiveForAccount = useAccountStore((state) => state.isTargetActiveForAccount);
     const hasAnyActiveTarget = useAccountStore((state) => state.hasAnyActiveTarget);
     const isDisabled = Boolean(account.disabled);
-    const isExhausted = isAccountQuotaExhausted(account);
+    const exhaustionKind = getAccountExhaustionKind(account);
+    const isExhausted = exhaustionKind !== 'none';
     const validationBlockedLabel = getValidationBlockedStatusLabel(account.validation_blocked_reason, t);
 
     const isPlatformActive = isTargetActiveForAccount(account.id, 'platform');
@@ -371,10 +372,14 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                             {isExhausted && (
                                 <span
                                     className="px-1.5 py-0.5 rounded-md bg-slate-200/90 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[9px] font-bold flex items-center gap-1 shadow-sm border border-slate-300/60 dark:border-slate-700/60"
-                                    title={t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.')}
+                                    title={exhaustionKind === 'five_hour'
+                                        ? t('dashboard.velocity_gauge.session_exhausted_title', '5-Hour Session Quota Exhausted (0% Remaining)')
+                                        : t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.')}
                                 >
                                     <Clock className="w-2.5 h-2.5 text-slate-500" />
-                                    {t('accounts.exhausted', 'Quota Exhausted').toUpperCase()}
+                                    {(exhaustionKind === 'five_hour'
+                                        ? t('dashboard.velocity_gauge.session_exhausted_badge', '⏳ 5H Quota Exhausted (0%)').replace(/^⏳\s*/, '')
+                                        : t('accounts.exhausted', 'Quota Exhausted')).toUpperCase()}
                                 </span>
                             )}
                             {/* Subscription tier badge */}

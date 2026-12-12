@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Account } from '../../types/account';
 import { cn } from '../../utils/cn';
+import { getAccountExhaustionKind } from '../../utils/quota';
 import { useAccountStore } from '../../stores/useAccountStore';
 import {
     AntigravityPlatformIcon,
@@ -79,7 +80,11 @@ export function AccountActionControls({
             return t('accounts.validation_blocked_switch_tooltip', 'Account requires Google identity verification. Switching is disabled until resolved.');
         }
         if (isDisabled) return t('accounts.disabled_tooltip');
-        if (isExhausted) return t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.');
+        if (isExhausted) {
+            return getAccountExhaustionKind(account) === 'five_hour'
+                ? t('dashboard.velocity_gauge.session_exhausted_title', '5-Hour Session Quota Exhausted (0% Remaining)')
+                : t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.');
+        }
         if (isActive) {
             if (target === 'platform') return t('accounts.platform_active', 'Antigravity Platform (Active)');
             if (target === 'ide') return t('accounts.ide_active', 'Antigravity IDE (Active)');

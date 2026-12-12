@@ -73,6 +73,54 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
         }
     };
 
+    const renderModelResetStatus = (model: typeof geminiProModel, useAccentReady = false) => {
+        if (!model) {
+            return <span className="text-gray-300 dark:text-gray-600 italic scale-90">N/A</span>;
+        }
+        const pct = model.percentage ?? 0;
+        const target = model.reset_time ? new Date(model.reset_time).getTime() : 0;
+        const hasValidTarget = Number.isFinite(target) && target > 0;
+        const diffMs = hasValidTarget ? target - Date.now() : -1;
+
+        if (hasValidTarget && diffMs > 0) {
+            return (
+                <span className={cn("flex items-center gap-0.5 font-medium transition-colors", getTimeColorClass(model.reset_time))}>
+                    <Clock className="w-2.5 h-2.5 shrink-0" />
+                    {formatTimeRemaining(model.reset_time, t('common.ready', 'Ready'))}
+                </span>
+            );
+        }
+
+        if (pct > 0 && (pct >= 100 || (hasValidTarget && diffMs <= 0))) {
+            return (
+                <span
+                    className={cn(
+                        "flex items-center gap-0.5 font-semibold transition-colors",
+                        useAccentReady ? "text-[var(--color-accent)]" : "text-emerald-600 dark:text-emerald-400"
+                    )}
+                >
+                    <Check
+                        className={cn("w-2.5 h-2.5 shrink-0", !useAccentReady && "text-emerald-500")}
+                        style={useAccentReady ? { color: 'var(--color-accent)' } : undefined}
+                        strokeWidth={2.5}
+                    />
+                    {t('common.ready', 'Ready')}
+                </span>
+            );
+        }
+
+        return (
+            <span
+                className={cn(
+                    "italic scale-90",
+                    pct <= 0 ? "text-rose-500/75 dark:text-rose-400/75" : "text-gray-300 dark:text-gray-600"
+                )}
+            >
+                N/A
+            </span>
+        );
+    };
+
     return (
         <tr className={cn(
             "group hover:bg-gray-50 dark:hover:bg-base-200 transition-colors border-b border-gray-100 dark:border-base-200",
@@ -206,18 +254,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                     <span className="truncate">{getModelShortDisplayName(geminiProModel, "G-Pro")}</span>
                                 </span>
                                 <div className="flex-1 flex justify-center">
-                                    {geminiProModel?.reset_time ? (() => {
-                                        const isReady = new Date(geminiProModel.reset_time).getTime() <= Date.now();
-                                        const formatted = isReady ? t('common.ready', 'Ready') : formatTimeRemaining(geminiProModel.reset_time, t('common.ready', 'Ready'));
-                                        return (
-                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-emerald-600 dark:text-emerald-400 font-semibold" : getTimeColorClass(geminiProModel.reset_time))}>
-                                                {isReady ? <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
-                                                {formatted}
-                                            </span>
-                                        );
-                                    })() : (
-                                        <span className="text-gray-300 dark:text-gray-600 italic scale-90">N/A</span>
-                                    )}
+                                    {renderModelResetStatus(geminiProModel)}
                                 </div>
                                 <span className={cn("w-[36px] text-right font-bold transition-colors",
                                     getQuotaColor(geminiProModel?.percentage || 0) === 'success' ? 'text-emerald-600 dark:text-emerald-400' :
@@ -242,18 +279,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                     <span className="truncate">{getModelShortDisplayName(geminiFlashModel, "G-Flash")}</span>
                                 </span>
                                 <div className="flex-1 flex justify-center">
-                                    {geminiFlashModel?.reset_time ? (() => {
-                                        const isReady = new Date(geminiFlashModel.reset_time).getTime() <= Date.now();
-                                        const formatted = isReady ? t('common.ready', 'Ready') : formatTimeRemaining(geminiFlashModel.reset_time, t('common.ready', 'Ready'));
-                                        return (
-                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-emerald-600 dark:text-emerald-400 font-semibold" : getTimeColorClass(geminiFlashModel.reset_time))}>
-                                                {isReady ? <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
-                                                {formatted}
-                                            </span>
-                                        );
-                                    })() : (
-                                        <span className="text-gray-300 dark:text-gray-600 italic scale-90">N/A</span>
-                                    )}
+                                    {renderModelResetStatus(geminiFlashModel)}
                                 </div>
                                 <span className={cn("w-[36px] text-right font-bold transition-colors",
                                     getQuotaColor(geminiFlashModel?.percentage || 0) === 'success' ? 'text-emerald-600 dark:text-emerald-400' :
@@ -279,18 +305,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                     <span className="truncate">{getModelShortDisplayName(geminiImageModel, "G-Image")}</span>
                                 </span>
                                 <div className="flex-1 flex justify-center">
-                                    {geminiImageModel?.reset_time ? (() => {
-                                        const isReady = new Date(geminiImageModel.reset_time).getTime() <= Date.now();
-                                        const formatted = isReady ? t('common.ready', 'Ready') : formatTimeRemaining(geminiImageModel.reset_time, t('common.ready', 'Ready'));
-                                        return (
-                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-[var(--color-accent)] font-semibold" : getTimeColorClass(geminiImageModel.reset_time))}>
-                                                {isReady ? <Check className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--color-accent)' }} strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
-                                                {formatted}
-                                            </span>
-                                        );
-                                    })() : (
-                                        <span className="text-gray-300 dark:text-gray-600 italic scale-90">N/A</span>
-                                    )}
+                                    {renderModelResetStatus(geminiImageModel, true)}
                                 </div>
                                 <span className={cn("w-[36px] text-right font-bold transition-colors",
                                     isImageLiveLimited ? (liveImageState.isActive ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400') :
@@ -316,18 +331,7 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                                     <span className="truncate">{getModelShortDisplayName(claudeModel, "Claude")}</span>
                                 </span>
                                 <div className="flex-1 flex justify-center">
-                                    {claudeModel?.reset_time ? (() => {
-                                        const isReady = new Date(claudeModel.reset_time).getTime() <= Date.now();
-                                        const formatted = isReady ? t('common.ready', 'Ready') : formatTimeRemaining(claudeModel.reset_time, t('common.ready', 'Ready'));
-                                        return (
-                                            <span className={cn("flex items-center gap-0.5 font-medium transition-colors", isReady ? "text-[var(--color-accent)] font-semibold" : getTimeColorClass(claudeModel.reset_time))}>
-                                                {isReady ? <Check className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--color-accent)' }} strokeWidth={2.5} /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
-                                                {formatted}
-                                            </span>
-                                        );
-                                    })() : (
-                                        <span className="text-gray-300 dark:text-gray-600 italic scale-90">N/A</span>
-                                    )}
+                                    {renderModelResetStatus(claudeModel, true)}
                                 </div>
                                 <span className={cn("w-[36px] text-right font-bold transition-colors",
                                     getQuotaColor(claudeModel?.percentage || 0) === 'success' ? 'text-emerald-600 dark:text-emerald-400' :

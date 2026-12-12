@@ -109,11 +109,12 @@ export function QuotaItem({ label, percentage, resetTime, isProtected, liveLimit
                     {(() => {
                         const now = Date.now();
                         const target = resetTime ? new Date(resetTime).getTime() : 0;
-                        const diffMs = target - now;
-                        const isRollingActive = diffMs > 0 && diffMs <= 5.5 * 60 * 60 * 1000;
+                        const hasValidTarget = Number.isFinite(target) && target > 0;
+                        const diffMs = hasValidTarget ? target - now : -1;
+                        const isRollingActive = hasValidTarget && diffMs > 0 && diffMs <= 5.5 * 60 * 60 * 1000;
 
-                        if (percentage >= 100 || diffMs <= 0) {
-                            if (isRollingActive && percentage >= 100) {
+                        if (percentage >= 100) {
+                            if (isRollingActive) {
                                 return (
                                     <span
                                         className="text-amber-600 dark:text-amber-400 font-semibold scale-90 flex items-center gap-0.5 truncate"
@@ -134,7 +135,7 @@ export function QuotaItem({ label, percentage, resetTime, isProtected, liveLimit
                                 </span>
                             );
                         }
-                        if (resetTime) {
+                        if (resetTime && hasValidTarget && diffMs > 0) {
                             return (
                                 <span className={cn("flex items-center gap-0.5 font-medium transition-colors truncate", getTimeColorClass(resetTime))}>
                                     <Clock className="w-2.5 h-2.5 shrink-0" />
@@ -142,8 +143,25 @@ export function QuotaItem({ label, percentage, resetTime, isProtected, liveLimit
                                 </span>
                             );
                         }
+                        if (percentage > 0 && resetTime && hasValidTarget && diffMs <= 0) {
+                            return (
+                                <span className="text-[var(--color-accent)] font-semibold scale-90 flex items-center gap-0.5">
+                                    <Check className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--color-accent)' }} strokeWidth={2.5} />
+                                    {t('common.ready', 'Ready')}
+                                </span>
+                            );
+                        }
                         return (
-                            <span className="text-gray-300 dark:text-gray-600 italic scale-90">N/A</span>
+                            <span
+                                className={cn(
+                                    "italic scale-90",
+                                    percentage <= 0
+                                        ? "text-rose-500/75 dark:text-rose-400/75"
+                                        : "text-gray-300 dark:text-gray-600"
+                                )}
+                            >
+                                N/A
+                            </span>
                         );
                     })()}
                 </div>

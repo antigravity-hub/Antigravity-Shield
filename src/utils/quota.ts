@@ -461,3 +461,21 @@ export function isAccountQuotaExhausted(account: Account): boolean {
     return isClaudeExhausted;
 }
 
+export type AccountExhaustionKind = 'none' | 'five_hour' | 'full';
+
+/**
+ * Distinguishes whether an exhausted account has depleted only its 5-hour rolling session
+ * (with weekly quota still remaining) or has depleted its weekly quota as well.
+ */
+export function getAccountExhaustionKind(account: Account): AccountExhaustionKind {
+    if (!isAccountQuotaExhausted(account)) return 'none';
+
+    const geminiWeekly = getBucketPercentage(account.quota?.quota_groups, 'gemini', 'weekly');
+    const claudeWeekly = getBucketPercentage(account.quota?.quota_groups, 'claude', 'weekly');
+    const hasWeeklyRemaining = (geminiWeekly !== null && geminiWeekly > 0)
+        || (claudeWeekly !== null && claudeWeekly > 0);
+
+    return hasWeeklyRemaining ? 'five_hour' : 'full';
+}
+
+
