@@ -306,13 +306,30 @@ fn value_as_u32(value: Option<&Value>) -> Option<u32> {
 }
 
 fn extract_input_tokens(usage: &Value) -> Option<u32> {
-    value_as_u32(
+    // OpenAI Chat Completions (`prompt_tokens`) and Gemini (`promptTokenCount` / `total_input_tokens`)
+    // already include cached tokens in their input count.
+    if let Some(total_in) = value_as_u32(
         usage
             .get("prompt_tokens")
-            .or_else(|| usage.get("input_tokens"))
             .or_else(|| usage.get("total_input_tokens"))
             .or_else(|| usage.get("promptTokenCount")),
-    )
+    ) {
+        return Some(total_in);
+    }
+
+    let base_in = value_as_u32(usage.get("input_tokens"))?;
+
+    // OpenAI Responses API (`input_tokens` + `input_tokens_details.cached_tokens`) already includes cached tokens.
+    if usage.get("input_tokens_details").is_some() {
+        return Some(base_in);
+    }
+
+    // Anthropic Messages API (`input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens`)
+    // reports uncached `input_tokens` separately from cache tokens. Normalize to total input tokens
+    // so `token_stats` and `TokenStats.tsx` (`uncached = total_input - cached`) are consistent.
+    let cache_read = value_as_u32(usage.get("cache_read_input_tokens")).unwrap_or(0);
+    let cache_create = value_as_u32(usage.get("cache_creation_input_tokens")).unwrap_or(0);
+    Some(base_in.saturating_add(cache_read).saturating_add(cache_create))
 }
 
 fn extract_reasoning_tokens(usage: &Value) -> Option<u32> {
@@ -577,10 +594,10 @@ pub async fn monitor_middleware(
                 let mut reasoning_tokens: Option<u32> = None;
 
                 for line in full_response.lines() {
-                    if !line.starts_with("data: ") {
+                    let Some(raw_json) = line.strip_prefix("data:") else {
                         continue;
-                    }
-                    let json_str = line.trim_start_matches("data: ").trim();
+                    };
+                    let json_str = raw_json.trim();
                     if json_str == "[DONE]" {
                         continue;
                     }
@@ -790,7 +807,8 @@ pub async fn monitor_middleware(
                             }
                         }
 
-                        // Token usage extraction
+                        // Token usage extraction (use max across SSE chunks so initial 0/partial values
+                        // from `message_start` or intermediate Gemini chunks are updated by final usage)
                         if let Some(usage) = json
                             .get("usage")
                             .or(json.get("usageMetadata"))
@@ -798,12 +816,19 @@ pub async fn monitor_middleware(
                             .or(json.get("response").and_then(|r| r.get("usageMetadata")))
                             .or(json.get("message").and_then(|m| m.get("usage")))
                         {
-                            log.input_tokens = log.input_tokens.or_else(|| extract_input_tokens(usage));
-                            log.output_tokens = log.output_tokens.or_else(|| extract_output_tokens(usage));
-                            cached_tokens = cached_tokens.or_else(|| extract_cached_tokens(usage));
-                            log.cached_tokens = log.cached_tokens.or(cached_tokens);
-                            reasoning_tokens =
-                                reasoning_tokens.or_else(|| extract_reasoning_tokens(usage));
+                            if let Some(v) = extract_input_tokens(usage) {
+                                log.input_tokens = Some(log.input_tokens.map_or(v, |prev| prev.max(v)));
+                            }
+                            if let Some(v) = extract_output_tokens(usage) {
+                                log.output_tokens = Some(log.output_tokens.map_or(v, |prev| prev.max(v)));
+                            }
+                            if let Some(v) = extract_cached_tokens(usage) {
+                                cached_tokens = Some(cached_tokens.map_or(v, |prev| prev.max(v)));
+                                log.cached_tokens = cached_tokens;
+                            }
+                            if let Some(v) = extract_reasoning_tokens(usage) {
+                                reasoning_tokens = Some(reasoning_tokens.map_or(v, |prev| prev.max(v)));
+                            }
 
                             if log.input_tokens.is_none() && log.output_tokens.is_none() {
                                 log.output_tokens = usage
@@ -1100,5 +1125,37 @@ mod tests {
             .expect("forwarder did not stop after receiver closed")
             .expect("forwarder task panicked");
         assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn extract_input_tokens_normalizes_anthropic_cache_tokens() {
+        let claude_usage = serde_json::json!({
+            "input_tokens": 120,
+            "cache_read_input_tokens": 4800,
+            "cache_creation_input_tokens": 200,
+            "output_tokens": 90
+        });
+        assert_eq!(super::extract_input_tokens(&claude_usage), Some(5120));
+        assert_eq!(super::extract_cached_tokens(&claude_usage), Some(4800));
+        assert_eq!(super::extract_output_tokens(&claude_usage), Some(90));
+
+        // OpenAI Responses API already includes cached_tokens inside input_tokens
+        let responses_usage = serde_json::json!({
+            "input_tokens": 5000,
+            "input_tokens_details": { "cached_tokens": 4800 },
+            "output_tokens": 90
+        });
+        assert_eq!(super::extract_input_tokens(&responses_usage), Some(5000));
+        assert_eq!(super::extract_cached_tokens(&responses_usage), Some(4800));
+
+        // Gemini usageMetadata already includes cachedContentTokenCount inside promptTokenCount
+        let gemini_usage = serde_json::json!({
+            "promptTokenCount": 5000,
+            "cachedContentTokenCount": 4800,
+            "candidatesTokenCount": 90
+        });
+        assert_eq!(super::extract_input_tokens(&gemini_usage), Some(5000));
+        assert_eq!(super::extract_cached_tokens(&gemini_usage), Some(4800));
+        assert_eq!(super::extract_output_tokens(&gemini_usage), Some(90));
     }
 }

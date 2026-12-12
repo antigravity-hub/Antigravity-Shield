@@ -264,13 +264,30 @@ fn get_conversation_metadata(env_dir: &PathBuf, conversation_id: &str) -> (Strin
 fn extract_line_token_counts(json: &Value) -> (u64, u64, u64) {
     let usage = json.get("usage");
     let in_t = usage
-        .and_then(|u| u.get("input_tokens"))
-        .or_else(|| json.get("input_tokens"))
+        .and_then(|u| {
+            u.get("input_tokens")
+                .or_else(|| u.get("prompt_tokens"))
+                .or_else(|| u.get("total_input_tokens"))
+                .or_else(|| u.get("promptTokenCount"))
+        })
+        .or_else(|| {
+            json.get("input_tokens")
+                .or_else(|| json.get("prompt_tokens"))
+                .or_else(|| json.get("promptTokenCount"))
+        })
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
     let out_t = usage
-        .and_then(|u| u.get("output_tokens").or_else(|| u.get("total_tokens")))
-        .or_else(|| json.get("output_tokens"))
+        .and_then(|u| {
+            u.get("output_tokens")
+                .or_else(|| u.get("completion_tokens"))
+                .or_else(|| u.get("candidatesTokenCount"))
+        })
+        .or_else(|| {
+            json.get("output_tokens")
+                .or_else(|| json.get("completion_tokens"))
+                .or_else(|| json.get("candidatesTokenCount"))
+        })
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
     let cached_t = usage
@@ -289,6 +306,31 @@ fn extract_line_token_counts(json: &Value) -> (u64, u64, u64) {
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
     (in_t, out_t, cached_t)
+}
+
+/// Normalize transcript line input_tokens to total input tokens (including cached tokens)
+/// when the transcript reports uncached `input_tokens` separately from `cache_read_tokens`.
+fn normalize_transcript_total_input(json: &Value, raw_in: u64, cached_t: u64) -> u64 {
+    if cached_t == 0 {
+        return raw_in;
+    }
+    let usage = json.get("usage");
+    let already_includes_cached = usage
+        .map(|u| {
+            u.get("prompt_tokens").is_some()
+                || u.get("total_input_tokens").is_some()
+                || u.get("promptTokenCount").is_some()
+                || u.get("input_tokens_details").is_some()
+        })
+        .unwrap_or(false)
+        || json.get("prompt_tokens").is_some()
+        || json.get("promptTokenCount").is_some();
+
+    if already_includes_cached {
+        raw_in
+    } else {
+        raw_in.saturating_add(cached_t)
+    }
 }
 
 pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
@@ -400,11 +442,15 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
 
             let reader = BufReader::new(file);
             let mut line_count = 0;
-            let mut new_in_tokens = 0u64;
-            let mut new_out_tokens = 0u64;
             let mut lines_processed = 0;
-            // Accumulate tokens grouped by hourly timestamp bucket
+            let mut has_real_planner_input = false;
+            let mut transcript_model: Option<String> = None;
+            // Accumulate real API-reported tokens and fallback text-estimated input separately
+            // so USER_INPUT/GENERIC estimates are not double-counted when PLANNER_RESPONSE
+            // already reports the full turn's `input_tokens`.
             let mut bucket_map: std::collections::BTreeMap<i64, (u64, u64, u64)> =
+                std::collections::BTreeMap::new();
+            let mut fallback_in_map: std::collections::BTreeMap<i64, u64> =
                 std::collections::BTreeMap::new();
             let mut conversation_start_time: Option<i64> = None;
             let mut last_message_time: Option<i64> = None;
@@ -419,6 +465,12 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                 if let Ok(json) = serde_json::from_str::<Value>(&line) {
                     let stype = json.get("type").and_then(|v| v.as_str());
                     let source = json.get("source").and_then(|v| v.as_str());
+
+                    if let Some(m) = json.get("model").and_then(|v| v.as_str()) {
+                        if is_valid_model_candidate(m) {
+                            transcript_model = Some(m.to_string());
+                        }
+                    }
 
                     // Extract actual created_at timestamp if present
                     let msg_ts = json
@@ -439,41 +491,46 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                     // Group to hourly timestamp
                     let bucket_ts = (current_ts / 3600) * 3600;
 
-                    let (mut in_t, mut out_t, cached_t) = extract_line_token_counts(&json);
+                    let (raw_in_t, mut out_t, cached_t) = extract_line_token_counts(&json);
+                    let in_t = normalize_transcript_total_input(&json, raw_in_t, cached_t);
 
                     if stype == Some("USER_INPUT")
                         || stype == Some("USER_EXPLICIT")
                         || source == Some("USER")
                     {
-                        if in_t == 0 {
+                        if in_t > 0 {
+                            let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                            entry.0 += in_t;
+                            entry.2 += cached_t;
+                        } else {
                             let content_len = json
                                 .get("content")
                                 .and_then(|v| v.as_str())
                                 .map(|s| s.len())
                                 .unwrap_or(0);
-                            in_t = (content_len as f64 / 3.8).ceil() as u64;
+                            let est = (content_len as f64 / 3.8).ceil() as u64;
+                            *fallback_in_map.entry(bucket_ts).or_insert(0) += est.max(1);
                         }
-                        let in_val = in_t.max(1);
-                        new_in_tokens += in_val;
-                        let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
-                        entry.0 += in_val;
-                        entry.2 += cached_t;
                     } else if stype == Some("GENERIC") {
-                        // Tool outputs are part of model input
-                        if in_t == 0 {
+                        // Tool outputs are already included in the next PLANNER_RESPONSE's input_tokens.
+                        // Only keep a text-length fallback if no PLANNER_RESPONSE reports real input_tokens.
+                        if in_t > 0 {
+                            let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                            entry.0 += in_t;
+                            entry.2 += cached_t;
+                        } else {
                             let content_len = json
                                 .get("content")
                                 .and_then(|v| v.as_str())
                                 .map(|s| s.len())
                                 .unwrap_or(0);
-                            in_t = (content_len as f64 / 3.8).ceil() as u64;
+                            let est = (content_len as f64 / 3.8).ceil() as u64;
+                            *fallback_in_map.entry(bucket_ts).or_insert(0) += est.max(1);
                         }
-                        let tool_val = in_t.max(1);
-                        new_in_tokens += tool_val;
-                        let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
-                        entry.0 += tool_val;
-                        entry.2 += cached_t;
                     } else if stype == Some("PLANNER_RESPONSE") || source == Some("MODEL") {
+                        if in_t > 0 {
+                            has_real_planner_input = true;
+                        }
                         if out_t == 0 {
                             let content_len = json
                                 .get("content")
@@ -500,8 +557,6 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                                 ((content_len + thinking_len + tc_len) as f64 / 3.8).ceil() as u64;
                         }
                         let out_val = out_t.max(1);
-                        new_in_tokens += in_t;
-                        new_out_tokens += out_val;
                         let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
                         entry.0 += in_t;
                         entry.1 += out_val;
@@ -514,30 +569,27 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                 result.conversations_skipped += 1;
             } else {
                 result.conversations_scanned += 1;
-                let new_tokens_for_conv = new_in_tokens + new_out_tokens;
+
+                if !has_real_planner_input {
+                    for (bucket_ts, est_in) in fallback_in_map {
+                        let entry = bucket_map.entry(bucket_ts).or_insert((0, 0, 0));
+                        entry.0 += est_in;
+                    }
+                }
+
+                let new_tokens_for_conv: u64 = bucket_map.values().map(|v| v.0 + v.1).sum();
 
                 if new_tokens_for_conv > 0 {
-                    let (model, platform) = get_conversation_metadata(&env_dir, &name);
-
-                    // Estimate cached tokens for sessions with multiple turns if raw usage didn't report them
-                    let total_cached_in_session: u64 = bucket_map.values().map(|v| v.2).sum();
-                    let should_estimate_cache = total_cached_in_session == 0 && lines_processed > 3;
+                    let (meta_model, platform) = get_conversation_metadata(&env_dir, &name);
+                    let model = transcript_model.unwrap_or(meta_model);
 
                     for (bucket_ts, (in_tok, out_tok, raw_cached)) in bucket_map {
-                        let final_cached = if should_estimate_cache {
-                            // In multi-turn assistant sessions, system instructions and context prefixes (~15-30% of input)
-                            // are implicitly served from Gemini/Claude KV cache
-                            ((in_tok as f64) * 0.25).round() as u64
-                        } else {
-                            raw_cached
-                        };
-
                         if let Err(e) = crate::modules::token_stats::record_usage_full(
                             &account_email,
                             &model,
                             in_tok.min(u32::MAX as u64) as u32,
                             out_tok.min(u32::MAX as u64) as u32,
-                            final_cached.min(u32::MAX as u64) as u32,
+                            raw_cached.min(u32::MAX as u64) as u32,
                             &platform,
                             Some(bucket_ts),
                         ) {
@@ -689,5 +741,19 @@ mod tests {
             }
         });
         assert_eq!(extract_line_token_counts(&nested), (500, 120, 300));
+        assert_eq!(normalize_transcript_total_input(&top_level, 41442, 120000), 161442);
+        assert_eq!(normalize_transcript_total_input(&nested, 500, 300), 800);
+    }
+
+    #[test]
+    fn test_extract_line_token_counts_ignores_total_tokens_as_output() {
+        let with_total_only: Value = serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "usage": {
+                "prompt_tokens": 1000,
+                "total_tokens": 1250
+            }
+        });
+        assert_eq!(extract_line_token_counts(&with_total_only), (1000, 0, 0));
     }
 }

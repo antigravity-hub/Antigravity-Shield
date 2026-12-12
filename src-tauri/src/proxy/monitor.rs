@@ -85,7 +85,9 @@ impl ProxyMonitor {
     pub async fn log_request(&self, log: ProxyRequestLog) {
         // Record token stats regardless of account_email presence
         // Falls back to "unknown" for third-party providers that don't set X-Account-Email
-        if let (Some(input), Some(output)) = (log.input_tokens, log.output_tokens) {
+        if log.input_tokens.is_some() || log.output_tokens.is_some() {
+            let input = log.input_tokens.unwrap_or(0);
+            let output = log.output_tokens.unwrap_or(0);
             let model = log.model.clone().unwrap_or_else(|| "unknown".to_string());
             let account = log
                 .account_email

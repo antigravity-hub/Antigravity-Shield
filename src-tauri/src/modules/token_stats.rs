@@ -113,6 +113,30 @@ pub fn normalize_model_family(raw: &str) -> String {
     }
 
     // 0. Google Gemini 4.x Series
+    if lower.contains("4-hydrogen") || lower.contains("4.0-hydrogen") {
+        if lower.contains("agent") {
+            return "Gemini 4 Hydrogen (Agent)".to_string();
+        }
+        return "Gemini 4 Hydrogen".to_string();
+    }
+    if lower.contains("4-carbon") || lower.contains("4.0-carbon") {
+        if lower.contains("agent") {
+            return "Gemini 4 Carbon (Agent)".to_string();
+        }
+        return "Gemini 4 Carbon".to_string();
+    }
+    if lower.contains("4-neon") || lower.contains("4.0-neon") {
+        if lower.contains("agent") {
+            return "Gemini 4 Neon (Agent)".to_string();
+        }
+        return "Gemini 4 Neon".to_string();
+    }
+    if lower.contains("4-argon") || lower.contains("4.0-argon") {
+        if lower.contains("agent") {
+            return "Gemini 4 Argon (Agent)".to_string();
+        }
+        return "Gemini 4 Argon".to_string();
+    }
     if lower.contains("4.0-flash") || lower.contains("4-flash") || lower.contains("4p0-flash") || lower.contains("gemini-4-flash") {
         if lower.contains("agent") {
             return "Gemini 4 Flash (Agent)".to_string();
@@ -221,6 +245,18 @@ pub fn normalize_model_family(raw: &str) -> String {
     }
 
     // 4. Anthropic Claude Series (100% Official Provider Nomenclature)
+    if lower.contains("opus-5-5") || lower.contains("opus-5.5") || lower.contains("claude-opus-5-5") {
+        if lower.contains("thinking") {
+            return "Claude 5.5 Opus (Thinking)".to_string();
+        }
+        return "Claude 5.5 Opus".to_string();
+    }
+    if lower.contains("sonnet-5-5") || lower.contains("sonnet-5.5") || lower.contains("claude-sonnet-5-5") {
+        if lower.contains("thinking") {
+            return "Claude 5.5 Sonnet (Thinking)".to_string();
+        }
+        return "Claude 5.5 Sonnet".to_string();
+    }
     if lower.contains("claude-3-7-sonnet") || lower.contains("claude-3.7-sonnet") {
         if lower.contains("thinking") {
             return "Claude 3.7 Sonnet (Thinking)".to_string();
@@ -437,22 +473,45 @@ pub fn sanitize_legacy_data(conn: &Connection) -> Result<(), String> {
     );
 
     // 2. Remove fake O3-S compiler flag rows
-    let _ = conn.execute(
-        "DELETE FROM token_usage WHERE model = 'O3-S' OR model = 'o3-s' OR model = 'o3-s-thinking'",
-        [],
-    );
+    let mut deleted_rows = 0usize;
+    deleted_rows += conn
+        .execute(
+            "DELETE FROM token_usage WHERE model = 'O3-S' OR model = 'o3-s' OR model = 'o3-s-thinking'",
+            [],
+        )
+        .unwrap_or(0);
 
     // 3. Remove accidental file/guide names and non-model CLI rows
-    let _ = conn.execute(
-        "DELETE FROM token_usage WHERE model LIKE '%.md' OR model LIKE '%.txt' OR model LIKE '%.rs' OR model LIKE '%.json' OR model = 'Claude-Code' OR model = 'brain-scan'",
-        [],
-    );
+    deleted_rows += conn
+        .execute(
+            "DELETE FROM token_usage WHERE model LIKE '%.md' OR model LIKE '%.txt' OR model LIKE '%.rs' OR model LIKE '%.json' OR model = 'Claude-Code' OR model = 'brain-scan'",
+            [],
+        )
+        .unwrap_or(0);
 
     // 4. Update 'gemini-cli' to 'gemini-auto' with source 'Antigravity CLI'
     let _ = conn.execute(
         "UPDATE token_usage SET model = 'gemini-auto', source = 'Antigravity CLI' WHERE model = 'gemini-cli'",
         [],
     );
+
+    // Rebuild hourly aggregation if any corrupt rows were deleted so summary/hourly/daily stay in sync
+    if deleted_rows > 0 {
+        let _ = conn.execute("DELETE FROM token_stats_hourly", []);
+        let _ = conn.execute(
+            "INSERT INTO token_stats_hourly (hour_bucket, account_email, total_input_tokens, total_output_tokens, total_cached_tokens, total_tokens, request_count)
+             SELECT strftime('%Y-%m-%d %H:00', datetime(timestamp, 'unixepoch', 'localtime')) as hour_bucket,
+                    account_email,
+                    SUM(input_tokens),
+                    SUM(output_tokens),
+                    SUM(cached_tokens),
+                    SUM(total_tokens),
+                    COUNT(*)
+             FROM token_usage
+             GROUP BY hour_bucket, account_email",
+            [],
+        );
+    }
 
     Ok(())
 }
@@ -469,7 +528,7 @@ pub fn record_usage_full(
 ) -> Result<(), String> {
     let conn = connect_db()?;
     let timestamp = timestamp_opt.unwrap_or_else(|| chrono::Local::now().timestamp());
-    let total_tokens = input_tokens + output_tokens;
+    let total_tokens = u64::from(input_tokens) + u64::from(output_tokens);
 
     // Insert into raw usage table with source
     conn.execute(
