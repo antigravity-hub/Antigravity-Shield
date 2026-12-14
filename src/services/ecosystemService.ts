@@ -109,6 +109,12 @@ export async function fetchSkills(): Promise<SkillItem[]> {
   }
 
   // 2. Curated Skills.sh marketplace catalog
+  const seenSlugs = new Set<string>();
+  for (const s of skillMap.values()) {
+    if (s.slug) seenSlugs.add(s.slug);
+    seenSlugs.add(s.id);
+  }
+
   for (const remote of SKILLS_SH_CATALOG) {
     const dynamicTelemetry = telemetryCache[remote.id] || (remote.slug ? telemetryCache[remote.slug] : undefined);
     const installs = dynamicTelemetry?.installs ?? remote.installs;
@@ -156,6 +162,40 @@ export async function fetchSkills(): Promise<SkillItem[]> {
         isLocal: false,
       });
     }
+    seenSlugs.add(remote.id);
+    if (remote.slug) seenSlugs.add(remote.slug);
+  }
+
+  // 3. Dynamically discovered skills from antigravity-hub/skills manifest.json sync
+  for (const [id, meta] of Object.entries<any>(telemetryCache)) {
+    if (skillMap.has(id) || (meta.slug && seenSlugs.has(meta.slug))) continue;
+    const parts = id.split('/');
+    const owner = parts[0] || '';
+    const repo = parts[1] || '';
+    const slug = meta.slug || parts[2] || id;
+    const override = localOverrides[id] || localOverrides[slug];
+    skillMap.set(id, {
+      id,
+      slug,
+      name: meta.name || slug,
+      title: meta.title || slug,
+      description: meta.description || `Upstream skill from ${owner}/${repo}`,
+      category: meta.category || 'coding',
+      author: meta.author || owner || 'Community',
+      owner: owner || undefined,
+      repo: owner && repo ? `${owner}/${repo}` : undefined,
+      repository: owner && repo ? `https://github.com/${owner}/${repo}` : undefined,
+      remoteUrl: `https://skills.sh/${id}`,
+      installs: meta.installs,
+      stars: meta.stars,
+      isOfficial: meta.isOfficial ?? false,
+      isVerifiedMaker: meta.isVerifiedMaker ?? false,
+      isInstalled: override?.isInstalled ?? false,
+      isEnabled: override?.isEnabled ?? false,
+      sourceType: 'skills.sh',
+      isLocal: false,
+      tags: [meta.category || 'coding', owner].filter(Boolean),
+    });
   }
 
   return Array.from(skillMap.values());
@@ -228,9 +268,22 @@ export async function syncMarketplaceTelemetry(
   const allUpdates: Partial<SkillItem>[] = [];
 
   for (const [id, skillMeta] of Object.entries<any>(manifestData.skills)) {
+    const parts = id.split('/');
+    const owner = parts[0] || '';
+    const repo = parts[1] || '';
+    const slug = skillMeta.slug || parts[2] || id;
     const updateItem: Partial<SkillItem> = {
       id,
-      slug: skillMeta.slug,
+      slug,
+      name: skillMeta.name || slug,
+      title: skillMeta.title || slug,
+      description: skillMeta.description,
+      category: skillMeta.category || 'coding',
+      author: skillMeta.author || owner || 'Community',
+      owner: owner || undefined,
+      repo: owner && repo ? `${owner}/${repo}` : undefined,
+      repository: owner && repo ? `https://github.com/${owner}/${repo}` : undefined,
+      remoteUrl: `https://skills.sh/${id}`,
       installs: skillMeta.installs,
       stars: skillMeta.stars,
       isOfficial: skillMeta.isOfficial,
@@ -238,6 +291,12 @@ export async function syncMarketplaceTelemetry(
     };
     allUpdates.push(updateItem);
     telemetryEntries[id] = {
+      slug,
+      name: updateItem.name,
+      title: updateItem.title,
+      description: updateItem.description,
+      category: updateItem.category,
+      author: updateItem.author,
       installs: skillMeta.installs,
       stars: skillMeta.stars,
       isOfficial: skillMeta.isOfficial,

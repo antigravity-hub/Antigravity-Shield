@@ -137,7 +137,10 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
       const res = await ecosystemService.syncMarketplaceTelemetry((chunk) => {
         set((state) => {
           const chunkMap = new Map(chunk.map((item) => [item.id, item]));
+          const existingIds = new Set<string>();
           const updatedSkills = state.skills.map((s) => {
+            existingIds.add(s.id);
+            if (s.slug) existingIds.add(s.slug);
             const update = chunkMap.get(s.id) || (s.slug ? chunkMap.get(s.slug) : undefined);
             if (!update) return s;
             return {
@@ -148,7 +151,40 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
               isVerifiedMaker: update.isVerifiedMaker ?? s.isVerifiedMaker,
             };
           });
-          return { skills: updatedSkills, reorderRequired: true };
+
+          const newSkills: SkillItem[] = [];
+          for (const item of chunk) {
+            if (!item.id || existingIds.has(item.id) || (item.slug && existingIds.has(item.slug))) {
+              continue;
+            }
+            newSkills.push({
+              id: item.id,
+              slug: item.slug,
+              name: item.name || item.slug || item.id,
+              title: item.title || item.name || item.id,
+              description: item.description || `Upstream skill from ${item.repo || item.author || 'skills.sh'}`,
+              category: (item.category as SkillCategory) || 'coding',
+              author: item.author || 'Community',
+              owner: item.owner,
+              repo: item.repo,
+              repository: item.repository,
+              remoteUrl: item.remoteUrl,
+              installs: item.installs,
+              stars: item.stars,
+              isOfficial: item.isOfficial ?? false,
+              isVerifiedMaker: item.isVerifiedMaker ?? false,
+              isInstalled: false,
+              isEnabled: false,
+              sourceType: 'skills.sh',
+              isLocal: false,
+              tags: [item.category || 'coding', item.owner || ''].filter(Boolean),
+            });
+          }
+
+          return {
+            skills: newSkills.length > 0 ? [...updatedSkills, ...newSkills] : updatedSkills,
+            reorderRequired: true,
+          };
         });
       });
       set({ isSyncingTelemetry: false, lastTelemetrySyncAt: res.lastSyncedAt });
