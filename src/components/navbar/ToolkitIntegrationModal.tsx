@@ -18,7 +18,25 @@ import {
   Cpu,
   Zap as ZapIcon,
 } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
 import { useToolkitStore, IdeInfo } from '../../stores/useToolkitStore';
+
+interface AgyProcessInfo {
+  pid: number;
+  name: string;
+  app_data_dir: string;
+  memory_mb: number;
+}
+
+interface AgyIsolationStatus {
+  is_ide_isolated: boolean;
+  ide_keyring_slot: string;
+  platform_keyring_slot: string;
+  conversations_linked: boolean;
+  brain_linked: boolean;
+  active_agy_processes: AgyProcessInfo[];
+  agy_binary_size_mb: number;
+}
 import { useMemoryStore } from '../../stores/useMemoryStore';
 import { showToast } from '../common/ToastContainer';
 
@@ -50,6 +68,51 @@ export const ToolkitIntegrationModal: React.FC = () => {
   }, [isModalOpen, fetchMemorySummary]);
 
   const [ideToConfirm, setIdeToConfirm] = React.useState<IdeInfo | null>(null);
+  const [agyStatus, setAgyStatus] = React.useState<AgyIsolationStatus | null>(null);
+  const [isSyncingJunctions, setIsSyncingJunctions] = React.useState(false);
+  const [isCleaningAgy, setIsCleaningAgy] = React.useState(false);
+
+  const fetchAgyStatus = React.useCallback(async () => {
+    try {
+      const res = await invoke<AgyIsolationStatus>('get_agy_isolation_status');
+      setAgyStatus(res);
+    } catch {
+      // Ignore in non-tauri browser preview
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (isModalOpen) {
+      fetchAgyStatus();
+    }
+  }, [isModalOpen, fetchAgyStatus]);
+
+  const handleSyncJunctions = async () => {
+    setIsSyncingJunctions(true);
+    try {
+      await invoke<boolean>('sync_agy_chat_junctions');
+      showToast(t('toolkit.modal.junctions_synced', 'Chats & projects linked with 0 KB extra disk usage'), 'success');
+      await fetchAgyStatus();
+    } catch (e) {
+      showToast(String(e), 'error');
+    } finally {
+      setIsSyncingJunctions(false);
+    }
+  };
+
+  const handleCleanupAgy = async () => {
+    setIsCleaningAgy(true);
+    try {
+      const killed = await invoke<number>('cleanup_stale_agy_daemons');
+      showToast(t('toolkit.modal.agy_cleaned', `Cleaned ${killed} AGY daemon process(es)`), 'success');
+      await fetchAgyStatus();
+      await fetchMemorySummary();
+    } catch (e) {
+      showToast(String(e), 'error');
+    } finally {
+      setIsCleaningAgy(false);
+    }
+  };
 
   if (!isModalOpen) return null;
 
@@ -247,6 +310,74 @@ export const ToolkitIntegrationModal: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* AGY Isolation & Zero-Disk Chat Sync */}
+          {agyStatus && (
+            <div className="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {t('toolkit.modal.agy_isolation_title', 'AGY Isolation & Chat Link')}
+                    </h4>
+                    <span
+                      className="px-1.5 py-0.5 text-[9px] font-bold rounded-md border shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-badge-bg)',
+                        color: 'var(--color-accent)',
+                        borderColor: 'var(--color-badge-border)',
+                      }}
+                    >
+                      {agyStatus.is_ide_isolated ? 'ISOLATED' : 'SHARED'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    IDE: {agyStatus.ide_keyring_slot} • Platform: {agyStatus.platform_keyring_slot} • {agyStatus.active_agy_processes.length} daemon(s)
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={handleSyncJunctions}
+                    disabled={isSyncingJunctions}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border transition-all cursor-pointer disabled:opacity-60"
+                    style={{
+                      backgroundColor: 'var(--color-badge-bg)',
+                      color: 'var(--color-accent)',
+                      borderColor: 'var(--color-badge-border)',
+                    }}
+                    title="Link Platform & IDE conversations with 0 KB extra disk usage"
+                  >
+                    {isSyncingJunctions ? 'Linking...' : (agyStatus.conversations_linked && agyStatus.brain_linked ? 'Chats Linked (0 KB)' : 'Link Chats (0 KB)')}
+                  </button>
+                  <button
+                    onClick={handleCleanupAgy}
+                    disabled={isCleaningAgy || agyStatus.active_agy_processes.length === 0}
+                    className="px-2.5 py-1.5 text-white text-[11px] font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--color-primary-btn)',
+                    }}
+                    title="Stop all running agy/agy_ide daemon processes"
+                  >
+                    {isCleaningAgy ? 'Stopping...' : 'Reset AGY'}
+                  </button>
+                </div>
+              </div>
+
+              {agyStatus.active_agy_processes.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-200/50 dark:border-slate-800/60">
+                  {agyStatus.active_agy_processes.map((proc) => (
+                    <span
+                      key={proc.pid}
+                      className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/70 dark:bg-black/30 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300"
+                    >
+                      {proc.name} #{proc.pid} ({proc.app_data_dir}, {proc.memory_mb.toFixed(0)} MB)
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* IDE List Header */}
           <div>

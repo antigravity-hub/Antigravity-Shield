@@ -144,7 +144,7 @@ impl SystemIntegration for DesktopIntegration {
                 }
             }
 
-            // D. Ensure Antigravity IDE uses isolated --app_data_dir=antigravity_ide (separate from Platform's antigravity)
+            // D. Ensure Antigravity IDE uses isolated --app_data_dir=antigravity_ide + agy_ide.exe (gemini:antigravide)
             let newly_isolated = match ensure_ide_isolated_app_data_dir() {
                 Ok(changed) => changed,
                 Err(e) => {
@@ -156,7 +156,7 @@ impl SystemIntegration for DesktopIntegration {
                 }
             };
 
-            // E. Sync token to IDE-isolated system credential store/keyring (gemini:antigravity_ide)
+            // E. Sync token to IDE-isolated system credential store/keyring (gemini:antigravide)
             if let Err(e) = write_to_system_keyring_for_target(account, Some("ide")) {
                 crate::modules::logger::log_warn(&format!(
                     "[Desktop] IDE keyring sync warning: {}",
@@ -368,9 +368,21 @@ pub fn show_os_notification(title: &str, body: &str) {
     }
 }
 
-/// Ensure Antigravity IDE launches agy.exe with --app_data_dir=antigravity_ide
-/// so its daemon and Windows/OS keyring slot (gemini:antigravity_ide) stay isolated from Platform.
+/// Ensure Antigravity IDE launches `agy_ide` with `--app_data_dir=antigravity_ide`
+/// so its daemon, PE-patched keyring slot (`gemini:antigravide`), and runtime stay isolated from Platform,
+/// while sharing `conversations` and `brain` via zero-disk-cost NTFS Junctions / symlinks.
 pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
+    let mut patched_any = false;
+
+    // 1. Ensure ~/.gemini/bin/agy_ide.exe exists and is patched for gemini:antigravide
+    if ensure_isolated_agy_binary()? {
+        patched_any = true;
+    }
+
+    // 2. Link conversations & brain from ~/.gemini/antigravity to ~/.gemini/antigravity_ide (0 bytes extra)
+    let _ = sync_agy_chat_junctions();
+
+    // 3. Patch IDE's extensions/agy/vscode/extension.js
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
 
     if let Some(exe_path) = process::get_antigravity_executable_path(Some("ide")) {
@@ -418,7 +430,6 @@ pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
     }
 
     let mut seen = std::collections::HashSet::new();
-    let mut patched_any = false;
 
     for path in candidates {
         if !path.exists() || !seen.insert(path.clone()) {
@@ -427,10 +438,24 @@ pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
         let content = std::fs::read_to_string(&path)
             .map_err(|e| format!("Failed to read IDE extension.js ({:?}): {}", path, e))?;
 
-        let needle = "\"--app_data_dir=antigravity\"";
-        let replacement = "\"--app_data_dir=antigravity_ide\"";
+        let mut updated = content.clone();
+        let mut changed = false;
 
-        if !content.contains(needle) {
+        let dir_needle = "\"--app_data_dir=antigravity\"";
+        let dir_repl = "\"--app_data_dir=antigravity_ide\"";
+        if updated.contains(dir_needle) {
+            updated = updated.replacen(dir_needle, dir_repl, 1);
+            changed = true;
+        }
+
+        let bin_needle = "`agy${process.platform===\"win32\"?\".exe\":\"\"}`";
+        let bin_repl = "`agy_ide${process.platform===\"win32\"?\".exe\":\"\"}`";
+        if updated.contains(bin_needle) {
+            updated = updated.replacen(bin_needle, bin_repl, 1);
+            changed = true;
+        }
+
+        if !changed {
             continue;
         }
 
@@ -439,18 +464,440 @@ pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
             let _ = std::fs::copy(&path, &backup_path);
         }
 
-        let updated = content.replacen(needle, replacement, 1);
         std::fs::write(&path, updated)
             .map_err(|e| format!("Failed to patch IDE extension.js ({:?}): {}", path, e))?;
 
         crate::modules::logger::log_info(&format!(
-            "[Desktop] Isolated Antigravity IDE app_data_dir in {:?}",
+            "[Desktop] Isolated Antigravity IDE extension.js (app_data_dir + agy_ide) in {:?}",
             path
         ));
         patched_any = true;
     }
 
     Ok(patched_any)
+}
+
+/// Create/update ~/.gemini/bin/agy_ide(.exe) from agy(.exe) and dynamically patch its
+/// Go auth keyring user string from "antigravity" to "antigravide" (gemini:antigravide).
+pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
+    let bin_dir = home.join(".gemini").join("bin");
+
+    #[cfg(target_os = "windows")]
+    let (src_name, dst_name) = ("agy.exe", "agy_ide.exe");
+    #[cfg(not(target_os = "windows"))]
+    let (src_name, dst_name) = ("agy", "agy_ide");
+
+    let src_path = bin_dir.join(src_name);
+    let dst_path = bin_dir.join(dst_name);
+    if !src_path.exists() {
+        return Ok(false);
+    }
+
+    // Skip if dst exists and matches source length and already has "antigravide\0" patched
+    let src_len = std::fs::metadata(&src_path).map(|m| m.len()).unwrap_or(0);
+    if dst_path.exists() {
+        let dst_len = std::fs::metadata(&dst_path).map(|m| m.len()).unwrap_or(0);
+        if dst_len == src_len && is_agy_binary_patched(&dst_path) {
+            return Ok(false);
+        }
+    }
+
+    // Copy to temp file then patch before replacing
+    let tmp_path = bin_dir.join(format!("{}.tmp", dst_name));
+    std::fs::copy(&src_path, &tmp_path)
+        .map_err(|e| format!("Failed to copy {} to {:?}: {}", src_name, tmp_path, e))?;
+
+    let patched_count = patch_agy_binary_keyring_slot(&tmp_path)?;
+    if patched_count == 0 {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err("Could not locate auth keyring LEA sites in agy binary".to_string());
+    }
+
+    // Replace destination (if running, stop agy_ide daemons first)
+    if dst_path.exists() {
+        if std::fs::rename(&tmp_path, &dst_path).is_err() {
+            refresh_ide_daemons_for_target(Some("ide"));
+            let _ = std::fs::remove_file(&dst_path);
+            std::fs::rename(&tmp_path, &dst_path)
+                .map_err(|e| format!("Failed to replace {:?}: {}", dst_path, e))?;
+        }
+    } else {
+        std::fs::rename(&tmp_path, &dst_path)
+            .map_err(|e| format!("Failed to finalize {:?}: {}", dst_path, e))?;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dst_path, std::fs::Permissions::from_mode(0o755));
+    }
+
+    crate::modules::logger::log_info(&format!(
+        "[Desktop] Built isolated {:?} ({} auth keyring LEA sites patched -> gemini:antigravide)",
+        dst_path, patched_count
+    ));
+    Ok(true)
+}
+
+#[cfg(target_os = "windows")]
+fn is_agy_binary_patched(path: &std::path::Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    use std::io::{Read, Seek, SeekFrom};
+    let mut hdr = [0u8; 4096];
+    if file.read(&mut hdr).unwrap_or(0) < 0x200 {
+        return false;
+    }
+    if &hdr[0..2] != b"MZ" {
+        return false;
+    }
+    let e_lfanew = u32::from_le_bytes([hdr[0x3C], hdr[0x3D], hdr[0x3E], hdr[0x3F]]) as usize;
+    if e_lfanew + 24 >= hdr.len() {
+        return false;
+    }
+    let num_sec = u16::from_le_bytes([hdr[e_lfanew + 6], hdr[e_lfanew + 7]]) as usize;
+    let opt_hdr_size = u16::from_le_bytes([hdr[e_lfanew + 20], hdr[e_lfanew + 21]]) as usize;
+    let sec_off = e_lfanew + 24 + opt_hdr_size;
+    for i in 0..num_sec {
+        let off = sec_off + i * 40;
+        if off + 40 > hdr.len() {
+            break;
+        }
+        let name = &hdr[off..off + 8];
+        if name.starts_with(b".rdata\0") {
+            let vsize = u32::from_le_bytes([hdr[off + 8], hdr[off + 9], hdr[off + 10], hdr[off + 11]]) as u64;
+            let rptr = u32::from_le_bytes([hdr[off + 20], hdr[off + 21], hdr[off + 22], hdr[off + 23]]) as u64;
+            let cave_raw = rptr + vsize;
+            if file.seek(SeekFrom::Start(cave_raw)).is_ok() {
+                let mut buf = [0u8; 12];
+                if file.read_exact(&mut buf).is_ok() {
+                    return &buf == b"antigravide\0";
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_agy_binary_patched(_path: &std::path::Path) -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String> {
+    let mut data = std::fs::read(path)
+        .map_err(|e| format!("Failed to read binary for patching: {}", e))?;
+
+    if data.len() < 0x400 || &data[0..2] != b"MZ" {
+        return Err("Invalid PE header".to_string());
+    }
+    let e_lfanew = u32::from_le_bytes([data[0x3C], data[0x3D], data[0x3E], data[0x3F]]) as usize;
+    if e_lfanew + 24 >= data.len() || &data[e_lfanew..e_lfanew + 4] != b"PE\0\0" {
+        return Err("Invalid PE signature".to_string());
+    }
+    let num_sec = u16::from_le_bytes([data[e_lfanew + 6], data[e_lfanew + 7]]) as usize;
+    let opt_hdr_size = u16::from_le_bytes([data[e_lfanew + 20], data[e_lfanew + 21]]) as usize;
+    let sec_off = e_lfanew + 24 + opt_hdr_size;
+
+    let mut text_sec: Option<(u32, u32, u32, u32)> = None;
+    let mut rdata_sec: Option<(u32, u32, u32, u32)> = None;
+
+    for i in 0..num_sec {
+        let off = sec_off + i * 40;
+        if off + 40 > data.len() {
+            break;
+        }
+        let name = &data[off..off + 8];
+        let vsize = u32::from_le_bytes([data[off + 8], data[off + 9], data[off + 10], data[off + 11]]);
+        let vaddr = u32::from_le_bytes([data[off + 12], data[off + 13], data[off + 14], data[off + 15]]);
+        let rsize = u32::from_le_bytes([data[off + 16], data[off + 17], data[off + 18], data[off + 19]]);
+        let rptr = u32::from_le_bytes([data[off + 20], data[off + 21], data[off + 22], data[off + 23]]);
+        if name.starts_with(b".text\0") {
+            text_sec = Some((vaddr, vsize, rptr, rsize));
+        } else if name.starts_with(b".rdata\0") {
+            rdata_sec = Some((vaddr, vsize, rptr, rsize));
+        }
+    }
+
+    let (t_va, _t_vs, t_rp, t_rs) = text_sec.ok_or_else(|| "Missing .text section".to_string())?;
+    let (r_va, r_vs, r_rp, r_rs) = rdata_sec.ok_or_else(|| "Missing .rdata section".to_string())?;
+
+    let cave_raw = (r_rp + r_vs) as usize;
+    let rdata_end_raw = (r_rp + r_rs) as usize;
+    if cave_raw + 16 > rdata_end_raw || cave_raw + 16 > data.len() {
+        return Err("Insufficient .rdata padding cave".to_string());
+    }
+    if !data[cave_raw..cave_raw + 12].iter().all(|&b| b == 0) {
+        return Err(".rdata padding cave is not empty".to_string());
+    }
+    let cave_va = (r_va + r_vs) as i64;
+
+    // Locate Go 1.20+ pclntab in .rdata
+    let rdata_slice = &data[r_rp as usize..rdata_end_raw];
+    let magic = [0xF1u8, 0xFF, 0xFF, 0xFF, 0x00, 0x00];
+    let rel_idx = rdata_slice
+        .windows(magic.len())
+        .position(|w| w == magic)
+        .ok_or_else(|| "Go pclntab not found".to_string())?;
+    let idx = r_rp as usize + rel_idx;
+
+    let read_u64 = |o: usize| -> u64 {
+        u64::from_le_bytes(data[o..o + 8].try_into().unwrap_or([0; 8]))
+    };
+    let read_u32 = |o: usize| -> u32 {
+        u32::from_le_bytes(data[o..o + 4].try_into().unwrap_or([0; 4]))
+    };
+
+    let nfunc = read_u64(idx + 8) as usize;
+    let funcname_off = read_u64(idx + 32) as usize;
+    let pcln_off = read_u64(idx + 64) as usize;
+    let funcname_base = idx + funcname_off;
+    let ftab_base = idx + pcln_off;
+
+    let prefix = b"google3/third_party/jetski/cli/backend/aut";
+    let mut min_va: Option<u32> = None;
+    let mut max_va: Option<u32> = None;
+
+    for i in 0..nfunc {
+        let rec = ftab_base + i * 8;
+        if rec + 8 > data.len() {
+            break;
+        }
+        let entry_off = read_u32(rec);
+        let func_off = read_u32(rec + 4) as usize;
+        let f_rec = ftab_base + func_off;
+        if f_rec + 8 > data.len() {
+            continue;
+        }
+        let name_off = read_u32(f_rec + 4) as usize;
+        let ns = funcname_base + name_off;
+        if ns + prefix.len() <= data.len() && &data[ns..ns + prefix.len()] == prefix {
+            min_va = Some(min_va.map_or(entry_off, |m| m.min(entry_off)));
+            max_va = Some(max_va.map_or(entry_off, |m| m.max(entry_off)));
+        }
+    }
+
+    let (min_va, max_va) = match (min_va, max_va) {
+        (Some(a), Some(b)) => (a, b.saturating_add(0x3000)),
+        _ => return Err("Auth package symbols not found in pclntab".to_string()),
+    };
+
+    let s_raw = ((min_va.saturating_sub(t_va)) + t_rp) as usize;
+    let e_raw = (((max_va.saturating_sub(t_va)) + t_rp) as usize).min((t_rp + t_rs) as usize);
+
+    let mut patch_offsets: Vec<(usize, i64)> = Vec::new();
+    for off in s_raw..e_raw.saturating_sub(7) {
+        if (data[off] == 0x48 || data[off] == 0x4C)
+            && data[off + 1] == 0x8D
+            && (data[off + 2] & 0xC7) == 0x05
+        {
+            let disp = i32::from_le_bytes([data[off + 3], data[off + 4], data[off + 5], data[off + 6]]) as i64;
+            let instr_va = ((off - t_rp as usize) as u32 + t_va) as i64;
+            let target_va = instr_va + 7 + disp;
+            if target_va >= r_va as i64 && target_va < (r_va + r_vs) as i64 {
+                let tr = ((target_va - r_va as i64) + r_rp as i64) as usize;
+                if tr + 12 <= data.len() && &data[tr..tr + 12] == b"antigravity\n" {
+                    patch_offsets.push((off + 3, instr_va));
+                }
+            }
+        }
+    }
+
+    if patch_offsets.is_empty() {
+        return Ok(0);
+    }
+
+    data[cave_raw..cave_raw + 12].copy_from_slice(b"antigravide\0");
+    for &(disp_off, instr_va) in &patch_offsets {
+        let new_disp = (cave_va - (instr_va + 7)) as i32;
+        data[disp_off..disp_off + 4].copy_from_slice(&new_disp.to_le_bytes());
+    }
+
+    std::fs::write(path, &data)
+        .map_err(|e| format!("Failed to write patched binary: {}", e))?;
+
+    Ok(patch_offsets.len())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn patch_agy_binary_keyring_slot(_path: &std::path::Path) -> Result<usize, String> {
+    Ok(0)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AgyProcessInfo {
+    pub pid: u32,
+    pub name: String,
+    pub app_data_dir: String,
+    pub memory_mb: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AgyIsolationStatus {
+    pub is_ide_isolated: bool,
+    pub ide_keyring_slot: String,
+    pub platform_keyring_slot: String,
+    pub conversations_linked: bool,
+    pub brain_linked: bool,
+    pub active_agy_processes: Vec<AgyProcessInfo>,
+    pub agy_binary_size_mb: f64,
+}
+
+fn is_junction_or_symlink(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            return (meta.file_attributes() & 0x0400) != 0; // FILE_ATTRIBUTE_REPARSE_POINT
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::symlink_metadata(path)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+    }
+}
+
+/// Link ~/.gemini/antigravity_ide/{conversations,brain} -> ~/.gemini/antigravity/{conversations,brain}
+/// using zero-disk NTFS Junctions (Windows) or symlinks (Unix) so chats & projects are shared cleanly.
+pub fn sync_agy_chat_junctions() -> Result<bool, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
+    let plat_dir = home.join(".gemini").join("antigravity");
+    let ide_dir = home.join(".gemini").join("antigravity_ide");
+    if !plat_dir.exists() {
+        return Ok(false);
+    }
+    let _ = std::fs::create_dir_all(&ide_dir);
+
+    let mut changed = false;
+    for sub in ["conversations", "brain"] {
+        let src = plat_dir.join(sub);
+        let dst = ide_dir.join(sub);
+        if !src.exists() {
+            continue;
+        }
+        if dst.exists() {
+            if is_junction_or_symlink(&dst) {
+                continue;
+            }
+            // Safely migrate any non-conflicting entries from dst -> src before linking
+            if let Ok(entries) = std::fs::read_dir(&dst) {
+                for entry in entries.flatten() {
+                    let target_file = src.join(entry.file_name());
+                    if !target_file.exists() {
+                        let _ = std::fs::rename(entry.path(), target_file);
+                    }
+                }
+            }
+            if std::fs::remove_dir_all(&dst).is_err() {
+                continue;
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use crate::utils::command::CommandExtWrapper;
+            let status = Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&dst)
+                .arg(&src)
+                .hide_window()
+                .status()
+                .map_err(|e| format!("Failed to create junction for {}: {}", sub, e))?;
+            if status.success() {
+                changed = true;
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&src, &dst)
+                .map_err(|e| format!("Failed to create symlink for {}: {}", sub, e))?;
+            changed = true;
+        }
+    }
+
+    Ok(changed)
+}
+
+pub fn get_agy_isolation_status() -> AgyIsolationStatus {
+    let home = dirs::home_dir().unwrap_or_default();
+    let bin_dir = home.join(".gemini").join("bin");
+    let agy_path = bin_dir.join(if cfg!(target_os = "windows") { "agy.exe" } else { "agy" });
+    let agy_ide_path = bin_dir.join(if cfg!(target_os = "windows") { "agy_ide.exe" } else { "agy_ide" });
+
+    let size_bytes = std::fs::metadata(&agy_path).map(|m| m.len()).unwrap_or(0)
+        + std::fs::metadata(&agy_ide_path).map(|m| m.len()).unwrap_or(0);
+
+    let ide_dir = home.join(".gemini").join("antigravity_ide");
+    let conversations_linked = is_junction_or_symlink(&ide_dir.join("conversations"));
+    let brain_linked = is_junction_or_symlink(&ide_dir.join("brain"));
+
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let mut active_agy_processes = Vec::new();
+
+    for (pid, proc) in system.processes() {
+        let name = proc.name().to_string_lossy().to_string();
+        let lower = name.to_lowercase();
+        if lower.contains("agy") || lower.contains("language_server") {
+            let cmd_str = proc
+                .cmd()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let app_data_dir = if cmd_str.contains("antigravity_ide") {
+                "antigravity_ide".to_string()
+            } else if cmd_str.contains("antigravity") {
+                "antigravity".to_string()
+            } else {
+                "default".to_string()
+            };
+            active_agy_processes.push(AgyProcessInfo {
+                pid: pid.as_u32(),
+                name,
+                app_data_dir,
+                memory_mb: (proc.memory() as f64) / (1024.0 * 1024.0),
+            });
+        }
+    }
+
+    let is_ide_isolated = agy_ide_path.exists() && is_agy_binary_patched(&agy_ide_path);
+
+    AgyIsolationStatus {
+        is_ide_isolated,
+        ide_keyring_slot: if is_ide_isolated {
+            "gemini:antigravide".to_string()
+        } else {
+            "gemini:antigravity".to_string()
+        },
+        platform_keyring_slot: "gemini:antigravity".to_string(),
+        conversations_linked,
+        brain_linked,
+        active_agy_processes,
+        agy_binary_size_mb: (size_bytes as f64) / (1024.0 * 1024.0),
+    }
+}
+
+pub fn cleanup_stale_agy_daemons() -> usize {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let mut killed = 0;
+    for (_pid, proc) in system.processes() {
+        let lower = proc.name().to_string_lossy().to_lowercase();
+        if lower == "agy.exe" || lower == "agy" || lower == "agy_ide.exe" || lower == "agy_ide" {
+            if proc.kill() {
+                killed += 1;
+            }
+        }
+    }
+    killed
 }
 
 /// 辅助方法：向宿主操作系统的 Keychain/Credentials Manager 写入 Token
@@ -463,7 +910,7 @@ pub(crate) fn write_to_system_keyring_for_target(
     target_ide: Option<&str>,
 ) -> Result<(), String> {
     let keyring_account = if target_ide == Some("ide") {
-        "antigravity_ide"
+        "antigravide"
     } else {
         "antigravity"
     };

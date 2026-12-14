@@ -730,6 +730,9 @@ pub fn run() {
             commands::record_toolkit_heartbeat,
             commands::get_antigravity_memory_summary,
             commands::purge_antigravity_memory,
+            commands::get_agy_isolation_status,
+            commands::sync_agy_chat_junctions,
+            commands::cleanup_stale_agy_daemons,
             // Overlay notification HUD commands
             commands::show_overlay_notification,
             commands::hide_overlay_notification,

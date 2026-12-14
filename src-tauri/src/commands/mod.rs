@@ -1704,3 +1704,27 @@ pub async fn purge_antigravity_memory() -> Result<crate::modules::process::Antig
 }
 
 
+
+/// Inspect IDE vs Platform isolation, zero-disk junctions, and active AGY processes
+#[tauri::command]
+pub async fn get_agy_isolation_status() -> Result<crate::modules::integration::AgyIsolationStatus, String> {
+    tokio::task::spawn_blocking(crate::modules::integration::get_agy_isolation_status)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Link ~/.gemini/antigravity/{conversations,brain} -> antigravity_ide via zero-disk NTFS Junctions
+#[tauri::command]
+pub async fn sync_agy_chat_junctions() -> Result<bool, String> {
+    tokio::task::spawn_blocking(crate::modules::integration::sync_agy_chat_junctions)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Terminate stale agy.exe / agy_ide.exe daemon processes
+#[tauri::command]
+pub async fn cleanup_stale_agy_daemons() -> Result<usize, String> {
+    tokio::task::spawn_blocking(crate::modules::integration::cleanup_stale_agy_daemons)
+        .await
+        .map_err(|e| e.to_string())
+}
