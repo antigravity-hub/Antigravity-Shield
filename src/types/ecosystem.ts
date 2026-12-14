@@ -247,6 +247,10 @@ export interface RuleItem {
   content: string;
   isEnabled: boolean;
   updatedAt: string;
+  sizeBytes?: number;
+  lineCount?: number;
+  estimatedTokens?: number;
+  isCore?: boolean;
 }
 
 export interface WorkspaceExclusion {

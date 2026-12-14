@@ -55,6 +55,7 @@ pub mod warp_manager;
 pub mod overlay;
 pub mod remote_mobile;
 pub mod skills;
+pub mod ecosystem;
 pub mod patcher;
 pub mod rtl_sentinel;
 pub mod platform_cdp;

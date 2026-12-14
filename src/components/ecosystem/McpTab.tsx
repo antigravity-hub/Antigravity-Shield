@@ -85,7 +85,7 @@ export const McpTab: React.FC = () => {
   const connectedServersWithPing = mcpServers.filter((s) => s.isEnabled && s.status === 'connected' && s.lastPingMs);
   const avgLatency = connectedServersWithPing.length > 0
     ? Math.round(connectedServersWithPing.reduce((acc, s) => acc + (s.lastPingMs || 0), 0) / connectedServersWithPing.length)
-    : 18;
+    : null;
 
   const filteredServers = mcpServers.filter((item) => {
     const matchesSearch =
@@ -201,7 +201,7 @@ export const McpTab: React.FC = () => {
               </span>
               <span className="text-slate-400">|</span>
               <span className="text-slate-500 dark:text-slate-400 font-mono">
-                ~{avgLatency}{t('ecosystem.mcp.ms_avg', "ms avg")}
+                {avgLatency !== null ? `~${avgLatency}${t('ecosystem.mcp.ms_avg', "ms avg")}` : '—'}
               </span>
             </div>
 

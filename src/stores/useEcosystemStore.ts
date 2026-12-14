@@ -15,7 +15,6 @@ import {
 } from '../types/ecosystem';
 import * as ecosystemService from '../services/ecosystemService';
 import { SKILLS_SH_CATALOG } from '../config/skillsCatalog';
-import { DEFAULT_MCP_CATALOG, DEFAULT_RULES_CATALOG } from '../config/defaultEcosystemCatalog';
 import { showToast } from '../components/common/ToastContainer';
 import i18n from '../i18n';
 
@@ -71,13 +70,14 @@ interface EcosystemState {
   testAllMcpServers: () => Promise<void>;
   saveRule: (rule: RuleItem) => Promise<boolean>;
   toggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
+  deleteRule: (ruleId: string) => Promise<boolean>;
 }
 
 export const useEcosystemStore = create<EcosystemState>((set) => ({
   activeTab: 'skills',
   skills: SKILLS_SH_CATALOG,
-  mcpServers: DEFAULT_MCP_CATALOG,
-  rules: DEFAULT_RULES_CATALOG,
+  mcpServers: [],
+  rules: [],
   loading: false,
   searchQuery: '',
   selectedCategory: 'all',
@@ -277,7 +277,7 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
     try {
       await ecosystemService.deleteMcpServer(serverId);
       set((state) => ({
-        mcpServers: state.mcpServers.map((s) => (s.id === serverId ? { ...s, isInstalled: false, isEnabled: false } : s)),
+        mcpServers: state.mcpServers.filter((s) => s.id !== serverId),
       }));
       return true;
     } catch (err) {
@@ -289,7 +289,11 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
   toggleMcpServer: async (serverId, enabled) => {
     await ecosystemService.toggleMcpServer(serverId, enabled);
     set((state) => ({
-      mcpServers: state.mcpServers.map((s) => (s.id === serverId ? { ...s, isEnabled: enabled } : s)),
+      mcpServers: state.mcpServers.map((s) =>
+        s.id === serverId
+          ? { ...s, isEnabled: enabled, status: enabled ? 'connected' : 'disconnected' }
+          : s
+      ),
     }));
   },
 
@@ -374,9 +378,35 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
   },
 
   toggleRule: async (ruleId, enabled) => {
-    await ecosystemService.toggleRule(ruleId, enabled);
+    const target = useEcosystemStore.getState().rules.find((r) => r.id === ruleId);
+    const key = target ? target.path : ruleId;
+    await ecosystemService.toggleRule(key, enabled);
     set((state) => ({
-      rules: state.rules.map((r) => (r.id === ruleId ? { ...r, isEnabled: enabled } : r)),
+      rules: state.rules.map((r) => {
+        if (r.id !== ruleId) return r;
+        const basePath = r.path.replace(/\.disabled$/, '');
+        return {
+          ...r,
+          isEnabled: enabled,
+          path: enabled ? basePath : `${basePath}.disabled`,
+        };
+      }),
     }));
+  },
+
+  deleteRule: async (ruleId) => {
+    try {
+      const target = useEcosystemStore.getState().rules.find((r) => r.id === ruleId);
+      const key = target ? target.path : ruleId;
+      await ecosystemService.deleteRule(key);
+      set((state) => ({
+        rules: state.rules.filter((r) => r.id !== ruleId),
+      }));
+      return true;
+    } catch (err) {
+      console.error('[useEcosystemStore] Delete Rule failed:', err);
+      showToast(String(err), 'error');
+      return false;
+    }
   },
 }));

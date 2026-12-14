@@ -733,6 +733,7 @@ pub fn run() {
             commands::get_agy_isolation_status,
             commands::sync_agy_chat_junctions,
             commands::cleanup_stale_agy_daemons,
+            commands::get_project_conversation_activity,
             // Overlay notification HUD commands
             commands::show_overlay_notification,
             commands::hide_overlay_notification,
@@ -803,6 +804,16 @@ pub fn run() {
             commands::skills::install_skill,
             commands::skills::uninstall_skill,
             commands::skills::toggle_skill_status,
+            // Rules & MCP Ecosystem commands
+            commands::ecosystem::list_agent_rules,
+            commands::ecosystem::save_agent_rule,
+            commands::ecosystem::toggle_agent_rule,
+            commands::ecosystem::delete_agent_rule,
+            commands::ecosystem::list_mcp_servers,
+            commands::ecosystem::save_mcp_server,
+            commands::ecosystem::toggle_mcp_server,
+            commands::ecosystem::delete_mcp_server,
+            commands::ecosystem::test_mcp_server_connection,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

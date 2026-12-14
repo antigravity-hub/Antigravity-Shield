@@ -24,6 +24,7 @@ pub mod patch;
 pub use patch::*;
 // 导出 skills 命令
 pub mod skills;
+pub mod ecosystem;
 
 /// 列出所有account
 #[tauri::command]
@@ -1727,4 +1728,17 @@ pub async fn cleanup_stale_agy_daemons() -> Result<usize, String> {
     tokio::task::spawn_blocking(crate::modules::integration::cleanup_stale_agy_daemons)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Get cross-account project & conversation activity within a time window (hours)
+#[tauri::command]
+pub async fn get_project_conversation_activity(
+    hours: Option<u64>,
+    limit: Option<usize>,
+) -> Result<crate::modules::ide_scanner::ProjectActivitySummary, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::modules::ide_scanner::get_project_conversation_activity(hours, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

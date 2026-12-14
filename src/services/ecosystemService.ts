@@ -4,10 +4,6 @@
  */
 import { SkillItem, McpServerItem, RuleItem, WorkspaceExclusion } from '../types/ecosystem';
 import { resolveSkillManifest } from './skillManifestResolver';
-import {
-  DEFAULT_MCP_CATALOG,
-  DEFAULT_RULES_CATALOG,
-} from '../config/defaultEcosystemCatalog';
 import { isTauri } from '../utils/env';
 
 const STORAGE_KEY_SKILL_OVERRIDES = 'antigravity_skill_overrides_v1';
@@ -427,37 +423,18 @@ export async function toggleSkill(skillId: string, enabled: boolean): Promise<vo
 }
 
 export async function fetchMcpServers(): Promise<McpServerItem[]> {
-  try {
-    if (isTauri()) {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const nativeServers = await invoke<McpServerItem[]>('list_mcp_servers').catch(() => null);
-      if (nativeServers && nativeServers.length > 0) {
-        return nativeServers;
-      }
-    }
-  } catch (err) {
-    console.warn('[Ecosystem] Failed to fetch native MCP servers:', err);
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<McpServerItem[]>('list_mcp_servers');
   }
 
   const cached = localStorage.getItem(STORAGE_KEY_MCP);
   if (cached) {
     try {
-      const parsed: McpServerItem[] = JSON.parse(cached);
-      return parsed.map((item) => {
-        const catalogDefault = DEFAULT_MCP_CATALOG.find((d) => d.id === item.id);
-        if (catalogDefault) {
-          return {
-            ...catalogDefault,
-            ...item,
-            tools: catalogDefault.tools || item.tools,
-            requirements: catalogDefault.requirements || item.requirements,
-          };
-        }
-        return item;
-      });
+      return JSON.parse(cached);
     } catch {}
   }
-  return DEFAULT_MCP_CATALOG;
+  return [];
 }
 
 export async function saveMcpServersToStorage(servers: McpServerItem[]): Promise<void> {
@@ -466,41 +443,36 @@ export async function saveMcpServersToStorage(servers: McpServerItem[]): Promise
 
 export async function saveMcpServer(server: McpServerItem): Promise<McpServerItem> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('save_mcp_server', { server });
-    } catch (err) {
-      console.warn('[Ecosystem] Tauri save_mcp_server fallback:', err);
-    }
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<McpServerItem>('save_mcp_server', { server });
   }
   const servers = await fetchMcpServers();
   const existingIdx = servers.findIndex((s) => s.id === server.id);
-  let nextServers: McpServerItem[];
-  if (existingIdx >= 0) {
-    nextServers = [...servers];
-    nextServers[existingIdx] = server;
-  } else {
-    nextServers = [server, ...servers];
-  }
+  const nextServers =
+    existingIdx >= 0
+      ? servers.map((s, i) => (i === existingIdx ? server : s))
+      : [server, ...servers];
   await saveMcpServersToStorage(nextServers);
   return server;
 }
 
 export async function deleteMcpServer(serverId: string): Promise<void> {
   if (isTauri()) {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('delete_mcp_server', { serverId });
-    } catch (err) {
-      console.warn('[Ecosystem] Tauri delete_mcp_server fallback:', err);
-    }
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('delete_mcp_server', { serverId });
+    return;
   }
   const servers = await fetchMcpServers();
-  const nextServers = servers.map((s) => (s.id === serverId ? { ...s, isInstalled: false, isEnabled: false } : s));
+  const nextServers = servers.filter((s) => s.id !== serverId);
   await saveMcpServersToStorage(nextServers);
 }
 
 export async function toggleMcpServer(serverId: string, enabled: boolean): Promise<void> {
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('toggle_mcp_server', { serverId, enabled });
+    return;
+  }
   const servers = await fetchMcpServers();
   const nextServers = servers.map((s) => (s.id === serverId ? { ...s, isEnabled: enabled } : s));
   await saveMcpServersToStorage(nextServers);
@@ -519,73 +491,30 @@ export async function testMcpServer(
         message: res.message,
         status: res.success ? 'connected' : 'error',
       };
-    } catch (err) {
-      console.warn('[Ecosystem] Native MCP ping test fallback:', err);
+    } catch (err: any) {
+      return {
+        success: false,
+        latencyMs: 0,
+        message: String(err?.message || err || 'MCP connection probe failed'),
+        status: 'error',
+      };
     }
-  }
-
-  // Realistic diagnostic evaluation
-  await new Promise((r) => setTimeout(r, 450));
-  const servers = await fetchMcpServers();
-  const target = servers.find((s) => s.id === serverId);
-
-  if (!target) {
-    return {
-      success: false,
-      latencyMs: 0,
-      message: 'سرور مورد نظر یافت نشد.',
-      status: 'error',
-    };
-  }
-
-  if (!target.isEnabled) {
-    return {
-      success: false,
-      latencyMs: 0,
-      message: 'سرور در حالت غیرفعال (Disabled) قرار دارد. برای اتصال ابتدا سوئیچ را روشن نمایید.',
-      status: 'needs_config',
-    };
-  }
-
-  if (target.id === 'postgres') {
-    return {
-      success: false,
-      latencyMs: 0,
-      message: 'ارتباط برقرار نشد: سرویس PostgreSQL روی localhost:5432 فعال نیست یا اطلاعات احراز هویت دیتابیس نیاز به تنظیم دارد.',
-      status: 'needs_config',
-    };
-  }
-
-  if (target.id === 'docker') {
-    return {
-      success: false,
-      latencyMs: 0,
-      message: 'ارتباط برقرار نشد: دیمن Docker Desktop در حال اجرا نیست یا سوکت لوکال در دسترس نمی‌باشد.',
-      status: 'needs_config',
-    };
   }
 
   return {
     success: false,
     latencyMs: 0,
-    message: isTauri()
-      ? 'ارتباط با پروسه بومی سرور MCP برقرار نشد. لطفاً از نصب بودن پیش‌نیازهای اجرایی و درستی فرمان اجرایی اطمینان حاصل کنید.'
-      : 'تست اتصال پروسه‌های MCP نیازمند کلاینت دسکتاپ (Tauri) است و در حالت وب امکان‌پذیر نمی‌باشد.',
+    message: 'Live MCP health probes require the Tauri desktop runtime.',
     status: 'error',
   };
 }
 
-export async function fetchRules(): Promise<RuleItem[]> {
-  try {
-    if (isTauri()) {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const nativeRules = await invoke<RuleItem[]>('list_agent_rules').catch(() => null);
-      if (nativeRules && nativeRules.length > 0) {
-        return nativeRules;
-      }
-    }
-  } catch (err) {
-    console.warn('[Ecosystem] Failed to fetch native agent rules:', err);
+export async function fetchRules(workspacePath?: string): Promise<RuleItem[]> {
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<RuleItem[]>('list_agent_rules', {
+      workspacePath: workspacePath || null,
+    });
   }
 
   const cached = localStorage.getItem(STORAGE_KEY_RULES);
@@ -594,30 +523,52 @@ export async function fetchRules(): Promise<RuleItem[]> {
       return JSON.parse(cached);
     } catch {}
   }
-  return DEFAULT_RULES_CATALOG;
+  return [];
 }
 
 export async function saveRulesToStorage(rules: RuleItem[]): Promise<void> {
   localStorage.setItem(STORAGE_KEY_RULES, JSON.stringify(rules));
 }
 
-export async function saveRule(rule: RuleItem): Promise<RuleItem> {
+export async function saveRule(rule: RuleItem, workspacePath?: string): Promise<RuleItem> {
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<RuleItem>('save_agent_rule', {
+      rule,
+      workspacePath: workspacePath || null,
+    });
+  }
   const rules = await fetchRules();
   const existingIdx = rules.findIndex((r) => r.id === rule.id);
-  let nextRules: RuleItem[];
-  if (existingIdx >= 0) {
-    nextRules = [...rules];
-    nextRules[existingIdx] = rule;
-  } else {
-    nextRules = [rule, ...rules];
-  }
+  const nextRules =
+    existingIdx >= 0
+      ? rules.map((r, i) => (i === existingIdx ? rule : r))
+      : [rule, ...rules];
   await saveRulesToStorage(nextRules);
   return rule;
 }
 
-export async function toggleRule(ruleId: string, enabled: boolean): Promise<void> {
+export async function toggleRule(rulePathOrId: string, enabled: boolean): Promise<void> {
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('toggle_agent_rule', { path: rulePathOrId, enabled });
+    return;
+  }
   const rules = await fetchRules();
-  const nextRules = rules.map((r) => (r.id === ruleId ? { ...r, isEnabled: enabled } : r));
+  const nextRules = rules.map((r) =>
+    r.id === rulePathOrId || r.path === rulePathOrId ? { ...r, isEnabled: enabled } : r
+  );
+  await saveRulesToStorage(nextRules);
+}
+
+export async function deleteRule(rulePathOrId: string): Promise<void> {
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('delete_agent_rule', { path: rulePathOrId });
+    return;
+  }
+  const rules = await fetchRules();
+  const nextRules = rules.filter((r) => r.id !== rulePathOrId && r.path !== rulePathOrId);
   await saveRulesToStorage(nextRules);
 }
 
