@@ -571,9 +571,9 @@ fn is_agy_binary_patched(path: &std::path::Path) -> bool {
             let rptr = u32::from_le_bytes([hdr[off + 20], hdr[off + 21], hdr[off + 22], hdr[off + 23]]) as u64;
             let cave_raw = rptr + vsize;
             if file.seek(SeekFrom::Start(cave_raw)).is_ok() {
-                let mut buf = [0u8; 12];
+                let mut buf = [0u8; 19];
                 if file.read_exact(&mut buf).is_ok() {
-                    return &buf == b"antigravide\0";
+                    return &buf == b"antigravide\0gemide\0";
                 }
             }
         }
@@ -627,13 +627,14 @@ fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String
 
     let cave_raw = (r_rp + r_vs) as usize;
     let rdata_end_raw = (r_rp + r_rs) as usize;
-    if cave_raw + 16 > rdata_end_raw || cave_raw + 16 > data.len() {
+    if cave_raw + 24 > rdata_end_raw || cave_raw + 24 > data.len() {
         return Err("Insufficient .rdata padding cave".to_string());
     }
-    if !data[cave_raw..cave_raw + 12].iter().all(|&b| b == 0) {
+    if !data[cave_raw..cave_raw + 19].iter().all(|&b| b == 0) {
         return Err(".rdata padding cave is not empty".to_string());
     }
     let cave_va = (r_va + r_vs) as i64;
+    let gemide_cave_va = cave_va + 12;
 
     // Locate Go 1.20+ pclntab in .rdata
     let rdata_slice = &data[r_rp as usize..rdata_end_raw];
@@ -658,8 +659,11 @@ fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String
     let ftab_base = idx + pcln_off;
 
     let prefix = b"google3/third_party/jetski/cli/backend/aut";
+    let kts_prefix = b"google3/third_party/jetski/language_server/code_assist_client/codeassistclient.(*KeyringTokenStorage).";
     let mut min_va: Option<u32> = None;
     let mut max_va: Option<u32> = None;
+    let mut kts_min_va: Option<u32> = None;
+    let mut kts_max_va: Option<u32> = None;
 
     for i in 0..nfunc {
         let rec = ftab_base + i * 8;
@@ -678,29 +682,51 @@ fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String
             min_va = Some(min_va.map_or(entry_off, |m| m.min(entry_off)));
             max_va = Some(max_va.map_or(entry_off, |m| m.max(entry_off)));
         }
+        if ns + kts_prefix.len() <= data.len() && &data[ns..ns + kts_prefix.len()] == kts_prefix {
+            kts_min_va = Some(kts_min_va.map_or(entry_off, |m| m.min(entry_off)));
+            kts_max_va = Some(kts_max_va.map_or(entry_off, |m| m.max(entry_off)));
+        }
     }
 
-    let (min_va, max_va) = match (min_va, max_va) {
-        (Some(a), Some(b)) => (a, b.saturating_add(0x3000)),
-        _ => return Err("Auth package symbols not found in pclntab".to_string()),
-    };
+    let mut patch_offsets: Vec<(usize, i64, i64)> = Vec::new();
 
-    let s_raw = ((min_va.saturating_sub(t_va)) + t_rp) as usize;
-    let e_raw = (((max_va.saturating_sub(t_va)) + t_rp) as usize).min((t_rp + t_rs) as usize);
+    if let (Some(a), Some(b)) = (min_va, max_va) {
+        let s_raw = ((a.saturating_sub(t_va)) + t_rp) as usize;
+        let e_raw = (((b.saturating_add(0x3000).saturating_sub(t_va)) + t_rp) as usize).min((t_rp + t_rs) as usize);
+        for off in s_raw..e_raw.saturating_sub(7) {
+            if (data[off] == 0x48 || data[off] == 0x4C)
+                && data[off + 1] == 0x8D
+                && (data[off + 2] & 0xC7) == 0x05
+            {
+                let disp = i32::from_le_bytes([data[off + 3], data[off + 4], data[off + 5], data[off + 6]]) as i64;
+                let instr_va = ((off - t_rp as usize) as u32 + t_va) as i64;
+                let target_va = instr_va + 7 + disp;
+                if target_va >= r_va as i64 && target_va < (r_va + r_vs) as i64 {
+                    let tr = ((target_va - r_va as i64) + r_rp as i64) as usize;
+                    if tr + 12 <= data.len() && &data[tr..tr + 12] == b"antigravity\n" {
+                        patch_offsets.push((off + 3, instr_va, cave_va));
+                    }
+                }
+            }
+        }
+    }
 
-    let mut patch_offsets: Vec<(usize, i64)> = Vec::new();
-    for off in s_raw..e_raw.saturating_sub(7) {
-        if (data[off] == 0x48 || data[off] == 0x4C)
-            && data[off + 1] == 0x8D
-            && (data[off + 2] & 0xC7) == 0x05
-        {
-            let disp = i32::from_le_bytes([data[off + 3], data[off + 4], data[off + 5], data[off + 6]]) as i64;
-            let instr_va = ((off - t_rp as usize) as u32 + t_va) as i64;
-            let target_va = instr_va + 7 + disp;
-            if target_va >= r_va as i64 && target_va < (r_va + r_vs) as i64 {
-                let tr = ((target_va - r_va as i64) + r_rp as i64) as usize;
-                if tr + 12 <= data.len() && &data[tr..tr + 12] == b"antigravity\n" {
-                    patch_offsets.push((off + 3, instr_va));
+    if let (Some(a), Some(b)) = (kts_min_va, kts_max_va) {
+        let s_raw = ((a.saturating_sub(t_va)) + t_rp) as usize;
+        let e_raw = (((b.saturating_add(0x1500).saturating_sub(t_va)) + t_rp) as usize).min((t_rp + t_rs) as usize);
+        for off in s_raw..e_raw.saturating_sub(7) {
+            if (data[off] == 0x48 || data[off] == 0x4C)
+                && data[off + 1] == 0x8D
+                && (data[off + 2] & 0xC7) == 0x05
+            {
+                let disp = i32::from_le_bytes([data[off + 3], data[off + 4], data[off + 5], data[off + 6]]) as i64;
+                let instr_va = ((off - t_rp as usize) as u32 + t_va) as i64;
+                let target_va = instr_va + 7 + disp;
+                if target_va >= r_va as i64 && target_va < (r_va + r_vs) as i64 {
+                    let tr = ((target_va - r_va as i64) + r_rp as i64) as usize;
+                    if tr + 6 <= data.len() && &data[tr..tr + 6] == b"gemini" {
+                        patch_offsets.push((off + 3, instr_va, gemide_cave_va));
+                    }
                 }
             }
         }
@@ -710,9 +736,9 @@ fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String
         return Ok(0);
     }
 
-    data[cave_raw..cave_raw + 12].copy_from_slice(b"antigravide\0");
-    for &(disp_off, instr_va) in &patch_offsets {
-        let new_disp = (cave_va - (instr_va + 7)) as i32;
+    data[cave_raw..cave_raw + 19].copy_from_slice(b"antigravide\0gemide\0");
+    for &(disp_off, instr_va, target_cave_va) in &patch_offsets {
+        let new_disp = (target_cave_va - (instr_va + 7)) as i32;
         data[disp_off..disp_off + 4].copy_from_slice(&new_disp.to_le_bytes());
     }
 
@@ -873,7 +899,7 @@ pub fn get_agy_isolation_status() -> AgyIsolationStatus {
     AgyIsolationStatus {
         is_ide_isolated,
         ide_keyring_slot: if is_ide_isolated {
-            "gemini:antigravide".to_string()
+            "gemide:antigravity".to_string()
         } else {
             "gemini:antigravity".to_string()
         },
@@ -909,11 +935,12 @@ pub(crate) fn write_to_system_keyring_for_target(
     account: &crate::models::Account,
     target_ide: Option<&str>,
 ) -> Result<(), String> {
-    let keyring_account = if target_ide == Some("ide") {
-        "antigravide"
+    let keyring_service = if target_ide == Some("ide") {
+        "gemide"
     } else {
-        "antigravity"
+        "gemini"
     };
+    let keyring_account = "antigravity";
     // 1. 构建 Token 的 JSON Payload，并将过期时间戳格式化为符合 RFC3339 的带微s格式
     let expiry_datetime = chrono::DateTime::from_timestamp(account.token.expiry_timestamp, 0)
         .unwrap_or_else(|| chrono::Utc::now());
@@ -962,7 +989,7 @@ pub(crate) fn write_to_system_keyring_for_target(
             .args([
                 "delete-generic-password",
                 "-s",
-                "gemini",
+                keyring_service,
                 "-a",
                 keyring_account,
             ])
@@ -973,7 +1000,7 @@ pub(crate) fn write_to_system_keyring_for_target(
             .args([
                 "add-generic-password",
                 "-s",
-                "gemini",
+                keyring_service,
                 "-a",
                 keyring_account,
                 "-w",
@@ -1023,7 +1050,7 @@ pub(crate) fn write_to_system_keyring_for_target(
             fn CredDeleteW(target_name: *const u16, type_: u32, flags: u32) -> i32;
         }
 
-        let target_str = format!("gemini:{}", keyring_account);
+        let target_str = format!("{}:{}", keyring_service, keyring_account);
         let target = target_str.as_str();
         let user = keyring_account;
         let secret = payload_json.as_bytes();
@@ -1074,12 +1101,13 @@ pub(crate) fn write_to_system_keyring_for_target(
         use std::io::Write;
         use std::sync::mpsc;
 
+        let label_arg = format!("--label={}", keyring_service);
         let mut child = Command::new("secret-tool")
             .args([
                 "store",
-                "--label=gemini",
+                &label_arg,
                 "service",
-                "gemini",
+                keyring_service,
                 "username",
                 keyring_account,
             ])
