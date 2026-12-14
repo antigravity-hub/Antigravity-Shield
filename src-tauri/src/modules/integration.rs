@@ -189,7 +189,6 @@ impl SystemIntegration for DesktopIntegration {
         // ====================================================================
         let target_platform = Some("platform");
         let was_running = process::is_antigravity_running(target_platform);
-        let ide_running = process::is_antigravity_running(Some("ide"));
 
         // 1. Close running Platform process before mutating state.vscdb so Electron reloads the new account
         //    (close_antigravity(Some("platform")) strictly targets Platform PIDs and never touches IDE)
@@ -205,30 +204,30 @@ impl SystemIntegration for DesktopIntegration {
             }
         }
 
-        // 2. Keyring Isolation: Do NOT overwrite the shared system keyring (`gemini`/`antigravity`)
-        // while Antigravity IDE is running, because IDE's `agy.exe --app_data_dir=antigravity`
-        // shares that credential slot and can abort active IDE agent streams on mutation.
-        if !ide_running {
-            if let Err(e) = write_to_system_keyring(account) {
-                crate::modules::logger::log_warn(&format!(
-                    "[Desktop] Platform keyring write skipped/failed: {}",
-                    e
-                ));
-            }
-        } else {
-            crate::modules::logger::log_info(
-                "[Desktop] Antigravity IDE is active; skipping shared keyring write for Platform switch to protect IDE agent.",
-            );
+        // 2. Sync shared credentials (~/.gemini/ & system keyring)
+        // Platform and IDE share the `agy.exe` hub and `gemini:antigravity` keyring slot;
+        // skipping this when IDE is active leaves Platform stuck on the previous account.
+        if let Err(e) = write_to_file_credentials(account) {
+            crate::modules::logger::log_warn(&format!(
+                "[Desktop] Platform file credential sync warning: {}",
+                e
+            ));
+        }
+        if let Err(e) = write_to_system_keyring(account) {
+            crate::modules::logger::log_warn(&format!(
+                "[Desktop] Platform keyring write warning: {}",
+                e
+            ));
         }
 
-        // 2. Write storage profile for platform
+        // 3. Write storage profile for platform
         if let Ok(storage_path) = device::get_storage_path(target_platform) {
             if let Some(ref profile) = account.device_profile {
                 let _ = device::write_profile(&storage_path, profile);
             }
         }
 
-        // 3. Update SQLite database for platform if state.vscdb exists (in-place hot-swap)
+        // 4. Update SQLite database for platform if state.vscdb exists (in-place hot-swap)
         if let Ok(db_path) = db::get_db_path(target_platform) {
             if db_path.exists() {
                 let backup_path = db_path.with_extension("vscdb.backup");
@@ -252,10 +251,13 @@ impl SystemIntegration for DesktopIntegration {
             }
         }
 
-        // 4. Update app_storage.json for platform
+        // 5. Update app_storage.json for platform
         let _ = db::update_app_storage_email(&account.email, target_platform);
 
-        // 5. Restart Platform if it was running so Electron loads the newly injected account
+        // 6. Refresh shared agy.exe language server daemons so cached RAM credentials reload immediately
+        refresh_ide_daemons();
+
+        // 7. Restart Platform if it was running so Electron loads the newly injected account
         if was_running {
             crate::modules::logger::log_info(
                 "[Desktop] Restarting Antigravity Platform with new account...",
