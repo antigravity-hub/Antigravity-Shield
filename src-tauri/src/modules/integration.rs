@@ -775,7 +775,7 @@ pub fn sync_agy_chat_junctions() -> Result<bool, String> {
     let _ = std::fs::create_dir_all(&ide_dir);
 
     let mut changed = false;
-    for sub in ["conversations", "brain"] {
+    for sub in ["conversations", "brain", "annotations"] {
         let src = plat_dir.join(sub);
         let dst = ide_dir.join(sub);
         if !src.exists() {
