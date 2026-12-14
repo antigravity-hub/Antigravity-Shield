@@ -165,6 +165,7 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
               description: item.description || `Upstream skill from ${item.repo || item.author || 'skills.sh'}`,
               category: (item.category as SkillCategory) || 'coding',
               author: item.author || 'Community',
+              version: item.version || '1.0.0',
               owner: item.owner,
               repo: item.repo,
               repository: item.repository,
