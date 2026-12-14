@@ -144,27 +144,32 @@ impl SystemIntegration for DesktopIntegration {
                 }
             }
 
-            // D. Sync file-based credentials to ~/.gemini/ (oauth_creds.json & google_accounts.json)
-            if let Err(e) = write_to_file_credentials(account) {
-                crate::modules::logger::log_warn(&format!(
-                    "[Desktop] IDE file credential sync warning: {}",
-                    e
-                ));
-            }
+            // D. Ensure Antigravity IDE uses isolated --app_data_dir=antigravity_ide (separate from Platform's antigravity)
+            let newly_isolated = match ensure_ide_isolated_app_data_dir() {
+                Ok(changed) => changed,
+                Err(e) => {
+                    crate::modules::logger::log_warn(&format!(
+                        "[Desktop] IDE isolation check warning: {}",
+                        e
+                    ));
+                    false
+                }
+            };
 
-            // E. Sync token to system credential store/keyring (gemini:antigravity)
-            if let Err(e) = write_to_system_keyring(account) {
+            // E. Sync token to IDE-isolated system credential store/keyring (gemini:antigravity_ide)
+            if let Err(e) = write_to_system_keyring_for_target(account, Some("ide")) {
                 crate::modules::logger::log_warn(&format!(
                     "[Desktop] IDE keyring sync warning: {}",
                     e
                 ));
             }
 
-            // E.1 Refresh agy.exe language server daemons via RPC so credentials in RAM are immediately reloaded
-            refresh_ide_daemons();
+            // E.1 Refresh IDE's isolated agy.exe language server daemons (~/.gemini/antigravity_ide/daemon)
+            refresh_ide_daemons_for_target(Some("ide"));
 
             // If Antigravity IDE is not currently running, launch it
-            if !process::is_antigravity_running(Some("ide")) {
+            let was_ide_running = process::is_antigravity_running(Some("ide"));
+            if !was_ide_running {
                 crate::modules::logger::log_info("[Desktop] Antigravity IDE is not running. Launching IDE...");
                 if let Err(e) = process::start_antigravity(Some("ide")) {
                     crate::modules::logger::log_warn(&format!(
@@ -178,7 +183,12 @@ impl SystemIntegration for DesktopIntegration {
             crate::modules::ide_scanner::touch_heartbeat(Some("Antigravity IDE"), Some(&account.email));
 
             // G. Light notification & tray update (ZERO kill, ZERO restart)
-            self.show_notification("Antigravity IDE", &format!("⚡ Switched to {}", account.email));
+            let notif_msg = if newly_isolated && was_ide_running {
+                format!("⚡ Switched to {} (IDE isolated! Reload IDE window once)", account.email)
+            } else {
+                format!("⚡ Switched to {}", account.email)
+            };
+            self.show_notification("Antigravity IDE", &notif_msg);
             self.update_tray();
 
             return Ok(());
@@ -213,7 +223,7 @@ impl SystemIntegration for DesktopIntegration {
                 e
             ));
         }
-        if let Err(e) = write_to_system_keyring(account) {
+        if let Err(e) = write_to_system_keyring_for_target(account, target_platform) {
             crate::modules::logger::log_warn(&format!(
                 "[Desktop] Platform keyring write warning: {}",
                 e
@@ -254,8 +264,8 @@ impl SystemIntegration for DesktopIntegration {
         // 5. Update app_storage.json for platform
         let _ = db::update_app_storage_email(&account.email, target_platform);
 
-        // 6. Refresh shared agy.exe language server daemons so cached RAM credentials reload immediately
-        refresh_ide_daemons();
+        // 6. Refresh Platform's agy.exe language server daemons (~/.gemini/antigravity/daemon)
+        refresh_ide_daemons_for_target(target_platform);
 
         // 7. Restart Platform if it was running so Electron loads the newly injected account
         if was_running {
@@ -358,8 +368,105 @@ pub fn show_os_notification(title: &str, body: &str) {
     }
 }
 
+/// Ensure Antigravity IDE launches agy.exe with --app_data_dir=antigravity_ide
+/// so its daemon and Windows/OS keyring slot (gemini:antigravity_ide) stay isolated from Platform.
+pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+
+    if let Some(exe_path) = process::get_antigravity_executable_path(Some("ide")) {
+        if let Some(parent) = exe_path.parent() {
+            candidates.push(
+                parent
+                    .join("resources")
+                    .join("app")
+                    .join("extensions")
+                    .join("agy")
+                    .join("vscode")
+                    .join("extension.js"),
+            );
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            std::path::PathBuf::from(local_appdata)
+                .join("Programs")
+                .join("Antigravity IDE")
+                .join("resources")
+                .join("app")
+                .join("extensions")
+                .join("agy")
+                .join("vscode")
+                .join("extension.js"),
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    candidates.push(std::path::PathBuf::from(
+        "/Applications/Antigravity IDE.app/Contents/Resources/app/extensions/agy/vscode/extension.js",
+    ));
+
+    #[cfg(target_os = "linux")]
+    {
+        candidates.push(std::path::PathBuf::from(
+            "/usr/share/antigravity-ide/resources/app/extensions/agy/vscode/extension.js",
+        ));
+        candidates.push(std::path::PathBuf::from(
+            "/opt/antigravity-ide/resources/app/extensions/agy/vscode/extension.js",
+        ));
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut patched_any = false;
+
+    for path in candidates {
+        if !path.exists() || !seen.insert(path.clone()) {
+            continue;
+        }
+        let content = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Failed to read IDE extension.js ({:?}): {}", path, e))?;
+
+        let needle = "\"--app_data_dir=antigravity\"";
+        let replacement = "\"--app_data_dir=antigravity_ide\"";
+
+        if !content.contains(needle) {
+            continue;
+        }
+
+        let backup_path = path.with_extension("js.antigravity-shield.bak");
+        if !backup_path.exists() {
+            let _ = std::fs::copy(&path, &backup_path);
+        }
+
+        let updated = content.replacen(needle, replacement, 1);
+        std::fs::write(&path, updated)
+            .map_err(|e| format!("Failed to patch IDE extension.js ({:?}): {}", path, e))?;
+
+        crate::modules::logger::log_info(&format!(
+            "[Desktop] Isolated Antigravity IDE app_data_dir in {:?}",
+            path
+        ));
+        patched_any = true;
+    }
+
+    Ok(patched_any)
+}
+
 /// 辅助方法：向宿主操作系统的 Keychain/Credentials Manager 写入 Token
 pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Result<(), String> {
+    write_to_system_keyring_for_target(account, None)
+}
+
+pub(crate) fn write_to_system_keyring_for_target(
+    account: &crate::models::Account,
+    target_ide: Option<&str>,
+) -> Result<(), String> {
+    let keyring_account = if target_ide == Some("ide") {
+        "antigravity_ide"
+    } else {
+        "antigravity"
+    };
     // 1. 构建 Token 的 JSON Payload，并将过期时间戳格式化为符合 RFC3339 的带微s格式
     let expiry_datetime = chrono::DateTime::from_timestamp(account.token.expiry_timestamp, 0)
         .unwrap_or_else(|| chrono::Utc::now());
@@ -410,7 +517,7 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
                 "-s",
                 "gemini",
                 "-a",
-                "antigravity",
+                keyring_account,
             ])
             .output();
 
@@ -421,7 +528,7 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
                 "-s",
                 "gemini",
                 "-a",
-                "antigravity",
+                keyring_account,
                 "-w",
                 &full_keyring_value,
                 "-A",
@@ -469,8 +576,9 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
             fn CredDeleteW(target_name: *const u16, type_: u32, flags: u32) -> i32;
         }
 
-        let target = "gemini:antigravity";
-        let user = "antigravity";
+        let target_str = format!("gemini:{}", keyring_account);
+        let target = target_str.as_str();
+        let user = keyring_account;
         let secret = payload_json.as_bytes();
 
         let target_wide: Vec<u16> = std::ffi::OsStr::new(target)
@@ -526,7 +634,7 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
                 "service",
                 "gemini",
                 "username",
-                "antigravity",
+                keyring_account,
             ])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -582,12 +690,14 @@ pub(crate) fn write_to_system_keyring(account: &crate::models::Account) -> Resul
         "[Desktop] Successfully wrote token to system credential store.",
     );
 
-    // Synchronize写入 ~/.gemini/ 目录下的文件凭据，兼容 SSH 会话、容器环境和none Keyring/D-Bus 场景
-    if let Err(e) = write_to_file_credentials(account) {
-        crate::modules::logger::log_warn(&format!(
-            "[Desktop] File credential sync warning: {}",
-            e
-        ));
+    // Synchronize ~/.gemini/ file credentials for Platform/CLI (IDE uses isolated keyring slot)
+    if target_ide != Some("ide") {
+        if let Err(e) = write_to_file_credentials(account) {
+            crate::modules::logger::log_warn(&format!(
+                "[Desktop] File credential sync warning: {}",
+                e
+            ));
+        }
     }
 
     Ok(())
@@ -699,11 +809,20 @@ pub(crate) fn write_to_file_credentials(account: &crate::models::Account) -> Res
 /// Helper: Send /Restart RPC to active agy.exe language server daemons
 /// or safely terminate/restart stale daemons to ensure credentials are not cached in RAM.
 pub(crate) fn refresh_ide_daemons() {
+    refresh_ide_daemons_for_target(None);
+}
+
+pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
     let home = match dirs::home_dir() {
         Some(h) => h,
         None => return,
     };
-    let daemon_dir = home.join(".gemini").join("antigravity").join("daemon");
+    let app_data_subdir = if target_ide == Some("ide") {
+        "antigravity_ide"
+    } else {
+        "antigravity"
+    };
+    let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
     if !daemon_dir.exists() {
         return;
     }
