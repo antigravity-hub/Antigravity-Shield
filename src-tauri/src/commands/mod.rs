@@ -1742,3 +1742,38 @@ pub async fn get_project_conversation_activity(
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// List configured/running isolated IDE slots (slot_1..slot_4)
+#[tauri::command]
+pub async fn get_active_ide_slots() -> Result<Vec<crate::modules::integration::IdeSlotInfo>, String> {
+    tokio::task::spawn_blocking(crate::modules::integration::get_active_ide_slots)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Launch an isolated Antigravity IDE slot with a dedicated account and optional project folder
+#[tauri::command]
+pub async fn launch_isolated_ide_slot(
+    account_id: String,
+    slot_id: Option<String>,
+    project_path: Option<String>,
+) -> Result<crate::modules::integration::IdeSlotInfo, String> {
+    crate::modules::integration::launch_isolated_ide_slot(account_id, slot_id, project_path).await
+}
+
+/// Switch the account of a specific isolated IDE slot without touching other slots or Platform
+#[tauri::command]
+pub async fn switch_ide_slot_account(
+    slot_id: String,
+    account_id: String,
+) -> Result<crate::modules::integration::IdeSlotInfo, String> {
+    crate::modules::integration::switch_ide_slot_account(slot_id, account_id).await
+}
+
+/// Terminate all processes belonging to an isolated IDE slot
+#[tauri::command]
+pub async fn close_ide_slot(slot_id: String) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || crate::modules::integration::close_ide_slot(slot_id))
+        .await
+        .map_err(|e| e.to_string())?
+}

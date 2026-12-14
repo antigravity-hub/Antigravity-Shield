@@ -4,8 +4,10 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { FolderGit2, MessageSquare, Clock, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
+import { FolderGit2, MessageSquare, Clock, RefreshCw, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useAccountStore } from '../../stores/useAccountStore';
+import { showToast } from '../common/ToastContainer';
 
 interface ProjectAccountTouch {
     email: string;
@@ -49,6 +51,7 @@ function formatRelativeTime(tsSec: number): string {
 
 export default function ActiveProjectsCard() {
     const { t } = useTranslation();
+    const { accounts, currentAccount, activeTargetAccounts } = useAccountStore();
     const [hours, setHours] = useState<TimeWindowHours>(12);
     const [showAll, setShowAll] = useState(false);
     const [data, setData] = useState<ProjectActivitySummary | null>(null);
@@ -176,24 +179,54 @@ export default function ActiveProjectsCard() {
                                 </div>
                             </div>
 
-                            {proj.accounts.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1 shrink-0">
-                                    {proj.accounts.slice(0, 3).map((acc) => (
-                                        <span
-                                            key={`${proj.workspace_path}-${acc.email}`}
-                                            className="px-2 py-0.5 rounded-md text-[10px] font-medium border"
-                                            style={{
-                                                backgroundColor: 'var(--color-badge-bg)',
-                                                borderColor: 'var(--color-badge-border)',
-                                                color: 'var(--color-accent)',
-                                            }}
-                                            title={`${acc.email} (${acc.ide_env}) • ${formatRelativeTime(acc.last_seen_ts)}`}
-                                        >
-                                            {acc.email.split('@')[0]} · {formatRelativeTime(acc.last_seen_ts)}
-                                        </span>
-                                    ))}
-                                </div>
-                            )}
+                            <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                {proj.accounts.slice(0, 3).map((acc) => (
+                                    <span
+                                        key={`${proj.workspace_path}-${acc.email}`}
+                                        className="px-2 py-0.5 rounded-md text-[10px] font-medium border"
+                                        style={{
+                                            backgroundColor: 'var(--color-badge-bg)',
+                                            borderColor: 'var(--color-badge-border)',
+                                            color: 'var(--color-accent)',
+                                        }}
+                                        title={`${acc.email} (${acc.ide_env}) • ${formatRelativeTime(acc.last_seen_ts)}`}
+                                    >
+                                        {acc.email.split('@')[0]} · {formatRelativeTime(acc.last_seen_ts)}
+                                    </span>
+                                ))}
+                                <button
+                                    type="button"
+                                    onClick={async () => {
+                                        const preferredEmail = proj.accounts[0]?.email;
+                                        const matchedAcc =
+                                            (preferredEmail && accounts.find((a) => a.email.toLowerCase() === preferredEmail.toLowerCase() && !a.disabled)) ||
+                                            accounts.find((a) => a.id === activeTargetAccounts?.ide && !a.disabled) ||
+                                            (currentAccount && !currentAccount.disabled ? currentAccount : undefined) ||
+                                            accounts.find((a) => !a.disabled && !a.validation_blocked);
+
+                                        if (!matchedAcc) {
+                                            showToast(t('accounts.no_usable_account', 'No active account available'), 'error');
+                                            return;
+                                        }
+                                        try {
+                                            const slotInfo = await invoke<{ slot_id: string }>('launch_isolated_ide_slot', {
+                                                accountId: matchedAcc.id,
+                                                slotId: null,
+                                                projectPath: proj.workspace_path,
+                                            });
+                                            showToast(`Opened ${proj.project_name} in ${slotInfo.slot_id} (${matchedAcc.email})`, 'success');
+                                        } catch (err) {
+                                            showToast(String(err), 'error');
+                                        }
+                                    }}
+                                    className="px-2 py-0.5 rounded-md text-[10px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-90"
+                                    style={{ backgroundColor: 'var(--color-primary-btn)' }}
+                                    title={t('dashboard.open_in_isolated_slot', 'Open this project in an isolated IDE slot')}
+                                >
+                                    <ExternalLink className="w-3 h-3" />
+                                    <span>{t('dashboard.open_slot', 'Open Slot')}</span>
+                                </button>
+                            </div>
                         </div>
                     ))}
 

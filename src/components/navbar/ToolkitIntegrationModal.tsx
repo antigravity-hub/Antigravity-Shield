@@ -20,6 +20,20 @@ import {
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useToolkitStore, IdeInfo } from '../../stores/useToolkitStore';
+import { useAccountStore } from '../../stores/useAccountStore';
+
+interface IdeSlotInfo {
+  slot_id: string;
+  account_id: string;
+  email: string;
+  project_path?: string | null;
+  project_name?: string | null;
+  keyring_slot: string;
+  is_running: boolean;
+  pid?: number | null;
+  memory_mb: number;
+  updated_at: number;
+}
 
 interface AgyProcessInfo {
   pid: number;
@@ -60,6 +74,7 @@ export const ToolkitIntegrationModal: React.FC = () => {
     fetchSummary: fetchMemorySummary,
     purgeMemory,
   } = useMemoryStore();
+  const { accounts } = useAccountStore();
 
   React.useEffect(() => {
     if (isModalOpen) {
@@ -69,13 +84,18 @@ export const ToolkitIntegrationModal: React.FC = () => {
 
   const [ideToConfirm, setIdeToConfirm] = React.useState<IdeInfo | null>(null);
   const [agyStatus, setAgyStatus] = React.useState<AgyIsolationStatus | null>(null);
+  const [ideSlots, setIdeSlots] = React.useState<IdeSlotInfo[]>([]);
   const [isSyncingJunctions, setIsSyncingJunctions] = React.useState(false);
   const [isCleaningAgy, setIsCleaningAgy] = React.useState(false);
 
   const fetchAgyStatus = React.useCallback(async () => {
     try {
-      const res = await invoke<AgyIsolationStatus>('get_agy_isolation_status');
+      const [res, slots] = await Promise.all([
+        invoke<AgyIsolationStatus>('get_agy_isolation_status'),
+        invoke<IdeSlotInfo[]>('get_active_ide_slots').catch(() => []),
+      ]);
       setAgyStatus(res);
+      setIdeSlots(slots);
     } catch {
       // Ignore in non-tauri browser preview
     }
@@ -373,6 +393,80 @@ export const ToolkitIntegrationModal: React.FC = () => {
                     >
                       {proc.name} #{proc.pid} ({proc.app_data_dir}, {proc.memory_mb.toFixed(0)} MB)
                     </span>
+                  ))}
+                </div>
+              )}
+
+              {ideSlots.length > 0 && (
+                <div className="pt-2 border-t border-slate-200/50 dark:border-slate-800/60 space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {t('toolkit.modal.isolated_slots_title', 'Isolated IDE Slots')}
+                  </div>
+                  {ideSlots.map((slot) => (
+                    <div
+                      key={slot.slot_id}
+                      className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/70 dark:bg-black/25 border border-slate-200/60 dark:border-white/10"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                          <span className="uppercase">{slot.slot_id.replace('_', ' ')}</span>
+                          <span className="text-slate-400">•</span>
+                          <span className="truncate">{slot.project_name || 'Workspace'}</span>
+                          {slot.is_running && (
+                            <span className="text-[10px] font-normal text-emerald-500">
+                              ({slot.memory_mb.toFixed(0)} MB)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {slot.keyring_slot} • {slot.email}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <select
+                          value={slot.account_id}
+                          onChange={async (e) => {
+                            const newAccId = e.target.value;
+                            try {
+                              await invoke('switch_ide_slot_account', {
+                                slotId: slot.slot_id,
+                                accountId: newAccId,
+                              });
+                              showToast(`Switched ${slot.slot_id} account`, 'success');
+                              await fetchAgyStatus();
+                            } catch (err) {
+                              showToast(String(err), 'error');
+                            }
+                          }}
+                          className="text-[10px] px-1.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 max-w-[130px]"
+                        >
+                          {accounts
+                            .filter((a) => !a.disabled && !a.validation_blocked)
+                            .map((acc) => (
+                              <option key={acc.id} value={acc.id}>
+                                {acc.email.split('@')[0]}
+                              </option>
+                            ))}
+                        </select>
+                        {slot.is_running && (
+                          <button
+                            onClick={async () => {
+                              try {
+                                await invoke('close_ide_slot', { slotId: slot.slot_id });
+                                showToast(`Closed ${slot.slot_id}`, 'success');
+                                await fetchAgyStatus();
+                              } catch (err) {
+                                showToast(String(err), 'error');
+                              }
+                            }}
+                            className="px-2 py-1 text-[10px] font-semibold rounded-md bg-red-500/10 text-red-500 border border-red-500/20 hover:bg-red-500/20 cursor-pointer"
+                          >
+                            Close
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}

@@ -368,18 +368,31 @@ pub fn show_os_notification(title: &str, body: &str) {
     }
 }
 
-/// Ensure Antigravity IDE launches `agy_ide` with `--app_data_dir=antigravity_ide`
-/// so its daemon, PE-patched keyring slot (`gemini:antigravide`), and runtime stay isolated from Platform,
-/// while sharing `conversations` and `brain` via zero-disk-cost NTFS Junctions / symlinks.
+/// Maps a target/slot identifier to `(agy_bin_base, app_data_subdir, keyring_service)`.
+/// All isolated keyring services are strictly 6 ASCII bytes to match "gemini".
+pub(crate) fn slot_config(target: Option<&str>) -> (&'static str, &'static str, &'static str) {
+    match target {
+        Some("slot_1") => ("agy_s1", "antigravity_s1", "gems01"),
+        Some("slot_2") => ("agy_s2", "antigravity_s2", "gems02"),
+        Some("slot_3") => ("agy_s3", "antigravity_s3", "gems03"),
+        Some("slot_4") => ("agy_s4", "antigravity_s4", "gems04"),
+        Some("ide") => ("agy_ide", "antigravity_ide", "gemide"),
+        _ => ("agy", "antigravity", "gemini"),
+    }
+}
+
+/// Ensure Antigravity IDE launches `agy_ide` (or slot-specific `AGY_SHIELD_BIN_NAME`)
+/// with `--app_data_dir=antigravity_ide` (or `AGY_SHIELD_APP_DATA_DIR`),
+/// while sharing `conversations`, `brain`, and `annotations` via zero-disk-cost NTFS Junctions / symlinks.
 pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
     let mut patched_any = false;
 
-    // 1. Ensure ~/.gemini/bin/agy_ide.exe exists and is patched for gemini:antigravide
-    if ensure_isolated_agy_binary()? {
+    // 1. Ensure ~/.gemini/bin/agy_ide.exe exists and is patched for gemide:antigravity
+    if ensure_isolated_agy_binary_for_slot(Some("ide"))? {
         patched_any = true;
     }
 
-    // 2. Link conversations & brain from ~/.gemini/antigravity to ~/.gemini/antigravity_ide (0 bytes extra)
+    // 2. Link conversations, brain & annotations from ~/.gemini/antigravity to ~/.gemini/antigravity_ide (0 bytes extra)
     let _ = sync_agy_chat_junctions();
 
     // 3. Patch IDE's extensions/agy/vscode/extension.js
@@ -441,18 +454,23 @@ pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
         let mut updated = content.clone();
         let mut changed = false;
 
-        let dir_needle = "\"--app_data_dir=antigravity\"";
-        let dir_repl = "\"--app_data_dir=antigravity_ide\"";
-        if updated.contains(dir_needle) {
-            updated = updated.replacen(dir_needle, dir_repl, 1);
-            changed = true;
+        let dir_repl = "`--app_data_dir=${process.env.AGY_SHIELD_APP_DATA_DIR||\"antigravity_ide\"}`";
+        for needle in ["\"--app_data_dir=antigravity\"", "\"--app_data_dir=antigravity_ide\""] {
+            if updated.contains(needle) {
+                updated = updated.replacen(needle, dir_repl, 1);
+                changed = true;
+            }
         }
 
-        let bin_needle = "`agy${process.platform===\"win32\"?\".exe\":\"\"}`";
-        let bin_repl = "`agy_ide${process.platform===\"win32\"?\".exe\":\"\"}`";
-        if updated.contains(bin_needle) {
-            updated = updated.replacen(bin_needle, bin_repl, 1);
-            changed = true;
+        let bin_repl = "`${process.env.AGY_SHIELD_BIN_NAME||\"agy_ide\"}${process.platform===\"win32\"?\".exe\":\"\"}`";
+        for needle in [
+            "`agy${process.platform===\"win32\"?\".exe\":\"\"}`",
+            "`agy_ide${process.platform===\"win32\"?\".exe\":\"\"}`",
+        ] {
+            if updated.contains(needle) {
+                updated = updated.replacen(needle, bin_repl, 1);
+                changed = true;
+            }
         }
 
         if !changed {
@@ -477,19 +495,28 @@ pub(crate) fn ensure_ide_isolated_app_data_dir() -> Result<bool, String> {
     Ok(patched_any)
 }
 
-/// Create/update ~/.gemini/bin/agy_ide(.exe) from agy(.exe) and dynamically patch its
-/// Go auth keyring user string from "antigravity" to "antigravide" (gemini:antigravide).
+/// Create/update ~/.gemini/bin/<bin_base>(.exe) from agy(.exe) and dynamically patch its
+/// Go KeyringTokenStorage service from "gemini" to <keyring_service> (6 bytes, e.g. "gemide", "gems01").
 pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
+    ensure_isolated_agy_binary_for_slot(Some("ide"))
+}
+
+pub(crate) fn ensure_isolated_agy_binary_for_slot(slot: Option<&str>) -> Result<bool, String> {
+    let (bin_base, _app_data, keyring_service) = slot_config(slot);
+    if keyring_service == "gemini" {
+        return Ok(false);
+    }
+
     let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
     let bin_dir = home.join(".gemini").join("bin");
 
     #[cfg(target_os = "windows")]
-    let (src_name, dst_name) = ("agy.exe", "agy_ide.exe");
+    let (src_name, dst_name) = ("agy.exe".to_string(), format!("{}.exe", bin_base));
     #[cfg(not(target_os = "windows"))]
-    let (src_name, dst_name) = ("agy", "agy_ide");
+    let (src_name, dst_name) = ("agy".to_string(), bin_base.to_string());
 
-    let src_path = bin_dir.join(src_name);
-    let dst_path = bin_dir.join(dst_name);
+    let src_path = bin_dir.join(&src_name);
+    let dst_path = bin_dir.join(&dst_name);
     if !src_path.exists() {
         return Ok(false);
     }
@@ -500,11 +527,11 @@ pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
         let _ = std::fs::remove_file(&old_path);
     }
 
-    // Skip if dst exists and matches source length and already has "antigravide\0gemide\0" patched
+    // Skip if dst exists and matches source length and already has the target service patched
     let src_len = std::fs::metadata(&src_path).map(|m| m.len()).unwrap_or(0);
     if dst_path.exists() {
         let dst_len = std::fs::metadata(&dst_path).map(|m| m.len()).unwrap_or(0);
-        if dst_len == src_len && is_agy_binary_patched(&dst_path) {
+        if dst_len == src_len && is_agy_binary_patched(&dst_path, keyring_service) {
             return Ok(false);
         }
     }
@@ -514,20 +541,22 @@ pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
     std::fs::copy(&src_path, &tmp_path)
         .map_err(|e| format!("Failed to copy {} to {:?}: {}", src_name, tmp_path, e))?;
 
-    let patched_count = patch_agy_binary_keyring_slot(&tmp_path)?;
+    let patched_count = patch_agy_binary_keyring_slot(&tmp_path, keyring_service)?;
     if patched_count == 0 {
         let _ = std::fs::remove_file(&tmp_path);
         return Err("Could not locate auth keyring LEA sites in agy binary".to_string());
     }
 
-    // Replace destination: on Windows, rename running .exe to .old (or terminate agy_ide processes)
+    // Replace destination: on Windows, rename running .exe to .old (or terminate target processes)
     if dst_path.exists() {
         if std::fs::rename(&dst_path, &old_path).is_err() {
             let mut system = sysinfo::System::new();
             system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+            let dst_lower = dst_name.to_lowercase();
+            let base_lower = bin_base.to_lowercase();
             for (_pid, proc) in system.processes() {
                 let lower = proc.name().to_string_lossy().to_lowercase();
-                if lower == "agy_ide.exe" || lower == "agy_ide" {
+                if lower == dst_lower || lower == base_lower {
                     let _ = proc.kill();
                 }
             }
@@ -551,14 +580,14 @@ pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
     }
 
     crate::modules::logger::log_info(&format!(
-        "[Desktop] Built isolated {:?} ({} auth keyring LEA sites patched -> gemide:antigravity)",
-        dst_path, patched_count
+        "[Desktop] Built isolated {:?} ({} auth keyring LEA sites patched -> {}:antigravity)",
+        dst_path, patched_count, keyring_service
     ));
     Ok(true)
 }
 
 #[cfg(target_os = "windows")]
-fn is_agy_binary_patched(path: &std::path::Path) -> bool {
+fn is_agy_binary_patched(path: &std::path::Path, keyring_service: &str) -> bool {
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };
@@ -588,9 +617,16 @@ fn is_agy_binary_patched(path: &std::path::Path) -> bool {
             let rptr = u32::from_le_bytes([hdr[off + 20], hdr[off + 21], hdr[off + 22], hdr[off + 23]]) as u64;
             let cave_raw = rptr + vsize;
             if file.seek(SeekFrom::Start(cave_raw)).is_ok() {
+                let mut expected = [0u8; 19];
+                expected[..12].copy_from_slice(b"antigravide\0");
+                let svc = keyring_service.as_bytes();
+                let svc_len = svc.len().min(6);
+                expected[12..12 + svc_len].copy_from_slice(&svc[..svc_len]);
+                expected[18] = 0;
+
                 let mut buf = [0u8; 19];
                 if file.read_exact(&mut buf).is_ok() {
-                    return &buf == b"antigravide\0gemide\0";
+                    return buf == expected;
                 }
             }
         }
@@ -599,12 +635,12 @@ fn is_agy_binary_patched(path: &std::path::Path) -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn is_agy_binary_patched(_path: &std::path::Path) -> bool {
+fn is_agy_binary_patched(_path: &std::path::Path, _keyring_service: &str) -> bool {
     false
 }
 
 #[cfg(target_os = "windows")]
-fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String> {
+fn patch_agy_binary_keyring_slot(path: &std::path::Path, keyring_service: &str) -> Result<usize, String> {
     let mut data = std::fs::read(path)
         .map_err(|e| format!("Failed to read binary for patching: {}", e))?;
 
@@ -753,7 +789,13 @@ fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String
         return Ok(0);
     }
 
-    data[cave_raw..cave_raw + 19].copy_from_slice(b"antigravide\0gemide\0");
+    let mut cave_bytes = [0u8; 19];
+    cave_bytes[..12].copy_from_slice(b"antigravide\0");
+    let svc = keyring_service.as_bytes();
+    let svc_len = svc.len().min(6);
+    cave_bytes[12..12 + svc_len].copy_from_slice(&svc[..svc_len]);
+    cave_bytes[18] = 0;
+    data[cave_raw..cave_raw + 19].copy_from_slice(&cave_bytes);
     for &(disp_off, instr_va, target_cave_va) in &patch_offsets {
         let new_disp = (target_cave_va - (instr_va + 7)) as i32;
         data[disp_off..disp_off + 4].copy_from_slice(&new_disp.to_le_bytes());
@@ -766,7 +808,7 @@ fn patch_agy_binary_keyring_slot(path: &std::path::Path) -> Result<usize, String
 }
 
 #[cfg(not(target_os = "windows"))]
-fn patch_agy_binary_keyring_slot(_path: &std::path::Path) -> Result<usize, String> {
+fn patch_agy_binary_keyring_slot(_path: &std::path::Path, _keyring_service: &str) -> Result<usize, String> {
     Ok(0)
 }
 
@@ -806,12 +848,16 @@ fn is_junction_or_symlink(path: &std::path::Path) -> bool {
     }
 }
 
-/// Link ~/.gemini/antigravity_ide/{conversations,brain} -> ~/.gemini/antigravity/{conversations,brain}
+/// Link ~/.gemini/<app_data_subdir>/{conversations,brain,annotations} -> ~/.gemini/antigravity/...
 /// using zero-disk NTFS Junctions (Windows) or symlinks (Unix) so chats & projects are shared cleanly.
 pub fn sync_agy_chat_junctions() -> Result<bool, String> {
+    sync_agy_chat_junctions_for_dir("antigravity_ide")
+}
+
+pub fn sync_agy_chat_junctions_for_dir(app_data_subdir: &str) -> Result<bool, String> {
     let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
     let plat_dir = home.join(".gemini").join("antigravity");
-    let ide_dir = home.join(".gemini").join("antigravity_ide");
+    let ide_dir = home.join(".gemini").join(app_data_subdir);
     if !plat_dir.exists() {
         return Ok(false);
     }
@@ -895,8 +941,11 @@ pub fn get_agy_isolation_status() -> AgyIsolationStatus {
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let app_data_dir = if cmd_str.contains("antigravity_ide") {
-                "antigravity_ide".to_string()
+            let app_data_dir = if let Some(s) = ["antigravity_s1", "antigravity_s2", "antigravity_s3", "antigravity_s4", "antigravity_ide"]
+                .iter()
+                .find(|&&tag| cmd_str.contains(tag))
+            {
+                (*s).to_string()
             } else if cmd_str.contains("antigravity") {
                 "antigravity".to_string()
             } else {
@@ -911,7 +960,7 @@ pub fn get_agy_isolation_status() -> AgyIsolationStatus {
         }
     }
 
-    let is_ide_isolated = agy_ide_path.exists() && is_agy_binary_patched(&agy_ide_path);
+    let is_ide_isolated = agy_ide_path.exists() && is_agy_binary_patched(&agy_ide_path, "gemide");
 
     AgyIsolationStatus {
         is_ide_isolated,
@@ -934,7 +983,7 @@ pub fn cleanup_stale_agy_daemons() -> usize {
     let mut killed = 0;
     for (_pid, proc) in system.processes() {
         let lower = proc.name().to_string_lossy().to_lowercase();
-        if lower == "agy.exe" || lower == "agy" || lower == "agy_ide.exe" || lower == "agy_ide" {
+        if lower.starts_with("agy") {
             if proc.kill() {
                 killed += 1;
             }
@@ -952,11 +1001,7 @@ pub(crate) fn write_to_system_keyring_for_target(
     account: &crate::models::Account,
     target_ide: Option<&str>,
 ) -> Result<(), String> {
-    let keyring_service = if target_ide == Some("ide") {
-        "gemide"
-    } else {
-        "gemini"
-    };
+    let (_bin, _dir, keyring_service) = slot_config(target_ide);
     let keyring_account = "antigravity";
     // 1. 构建 Token 的 JSON Payload，并将过期时间戳格式化为符合 RFC3339 的带微s格式
     let expiry_datetime = chrono::DateTime::from_timestamp(account.token.expiry_timestamp, 0)
@@ -1182,8 +1227,12 @@ pub(crate) fn write_to_system_keyring_for_target(
         "[Desktop] Successfully wrote token to system credential store.",
     );
 
-    // Synchronize ~/.gemini/ file credentials for Platform/CLI (IDE uses isolated keyring slot)
-    if target_ide != Some("ide") {
+    // Synchronize ~/.gemini/ file credentials for Platform/CLI (IDE & isolated slots use dedicated keyring slots)
+    let is_isolated_target = matches!(
+        target_ide,
+        Some("ide") | Some("slot_1") | Some("slot_2") | Some("slot_3") | Some("slot_4")
+    );
+    if !is_isolated_target {
         if let Err(e) = write_to_file_credentials(account) {
             crate::modules::logger::log_warn(&format!(
                 "[Desktop] File credential sync warning: {}",
@@ -1309,11 +1358,7 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
         Some(h) => h,
         None => return,
     };
-    let app_data_subdir = if target_ide == Some("ide") {
-        "antigravity_ide"
-    } else {
-        "antigravity"
-    };
+    let (_bin, app_data_subdir, _svc) = slot_config(target_ide);
     let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
     if !daemon_dir.exists() {
         return;
@@ -1681,4 +1726,316 @@ impl SystemIntegration for SystemManager {
     fn show_notification(&self, title: &str, body: &str) {
         self.show_notification(title, body);
     }
+}
+
+// ============================================================================
+// Multi-Slot Isolated IDE Management (Slot 1..4)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdeSlotInfo {
+    pub slot_id: String,
+    pub account_id: String,
+    pub email: String,
+    pub project_path: Option<String>,
+    pub project_name: Option<String>,
+    pub keyring_slot: String,
+    pub is_running: bool,
+    pub pid: Option<u32>,
+    pub memory_mb: f64,
+    pub updated_at: i64,
+}
+
+fn ide_slots_root() -> Result<std::path::PathBuf, String> {
+    Ok(crate::modules::account::get_data_dir()?.join("ide_slots"))
+}
+
+fn ide_slots_index_path() -> Result<std::path::PathBuf, String> {
+    Ok(ide_slots_root()?.join("slots.json"))
+}
+
+fn load_ide_slots_map() -> std::collections::HashMap<String, IdeSlotInfo> {
+    let Ok(path) = ide_slots_index_path() else {
+        return std::collections::HashMap::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return std::collections::HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_ide_slots_map(map: &std::collections::HashMap<String, IdeSlotInfo>) -> Result<(), String> {
+    let path = ide_slots_index_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create ide_slots dir: {}", e))?;
+    }
+    let json_str = serde_json::to_string_pretty(map)
+        .map_err(|e| format!("Failed to serialize ide_slots: {}", e))?;
+    let tmp = path.with_extension("json.tmp");
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("Failed to create slots tmp: {}", e))?;
+        f.write_all(json_str.as_bytes()).map_err(|e| format!("Failed to write slots tmp: {}", e))?;
+        f.sync_all().map_err(|e| format!("Failed to sync slots tmp: {}", e))?;
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| format!("Failed to finalize slots.json: {}", e))?;
+    Ok(())
+}
+
+fn find_running_slot_processes(slot_id: &str) -> Vec<(u32, f64)> {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let marker = format!("ide_slots{}{}", std::path::MAIN_SEPARATOR, slot_id).to_lowercase();
+    let marker_fwd = format!("ide_slots/{}", slot_id).to_lowercase();
+    let (_bin, app_data_subdir, _svc) = slot_config(Some(slot_id));
+
+    let mut result = Vec::new();
+    for (pid, proc) in system.processes() {
+        let cmd_str = proc
+            .cmd()
+            .iter()
+            .map(|a| a.to_string_lossy().to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if cmd_str.contains(&marker) || cmd_str.contains(&marker_fwd) || cmd_str.contains(app_data_subdir) {
+            result.push((pid.as_u32(), (proc.memory() as f64) / (1024.0 * 1024.0)));
+        }
+    }
+    result
+}
+
+pub fn get_active_ide_slots() -> Vec<IdeSlotInfo> {
+    let mut map = load_ide_slots_map();
+    let mut result = Vec::new();
+    for slot_id in ["slot_1", "slot_2", "slot_3", "slot_4"] {
+        if let Some(mut info) = map.remove(slot_id) {
+            let procs = find_running_slot_processes(slot_id);
+            info.is_running = !procs.is_empty();
+            info.pid = procs.first().map(|p| p.0);
+            info.memory_mb = procs.iter().map(|p| p.1).sum();
+            result.push(info);
+        }
+    }
+    result
+}
+
+fn prepare_slot_credentials_and_db(
+    slot_id: &str,
+    account: &crate::models::Account,
+) -> Result<(std::path::PathBuf, &'static str, &'static str, &'static str), String> {
+    let (bin_base, app_data_subdir, keyring_service) = slot_config(Some(slot_id));
+
+    // 1. Ensure extension.js supports AGY_SHIELD_APP_DATA_DIR & AGY_SHIELD_BIN_NAME
+    let _ = ensure_ide_isolated_app_data_dir()?;
+
+    // 2. Build & patch agy_sN(.exe) -> gems0N:antigravity
+    let _ = ensure_isolated_agy_binary_for_slot(Some(slot_id))?;
+
+    // 3. Link conversations, brain & annotations via 0-KB junction
+    let _ = sync_agy_chat_junctions_for_dir(app_data_subdir);
+
+    // 4. Write token to slot-isolated keyring (gems0N:antigravity)
+    write_to_system_keyring_for_target(account, Some(slot_id))?;
+
+    // 5. Prepare isolated --user-data-dir and inject state.vscdb + storage.json
+    let slot_dir = ide_slots_root()?.join(slot_id);
+    let global_storage = slot_dir.join("User").join("globalStorage");
+    std::fs::create_dir_all(&global_storage)
+        .map_err(|e| format!("Failed to create slot globalStorage: {}", e))?;
+
+    let slot_db = global_storage.join("state.vscdb");
+    if !slot_db.exists() {
+        if let Ok(base_db) = db::get_db_path(Some("ide")) {
+            if base_db.exists() {
+                let _ = std::fs::copy(&base_db, &slot_db);
+            }
+        }
+    }
+
+    if slot_db.exists() {
+        let _ = db::inject_token(
+            &slot_db,
+            &account.token.access_token,
+            &account.token.refresh_token,
+            account.token.expiry_timestamp,
+            &account.email,
+            account.token.is_gcp_tos,
+            account.token.project_id.as_deref(),
+            account.token.id_token.as_deref(),
+            account.token.oauth_client_key.as_deref(),
+            Some("ide"),
+        );
+        if let Some(ref profile) = account.device_profile {
+            let _ = db::write_service_machine_id(&slot_db, &profile.mac_machine_id);
+        }
+    }
+
+    let slot_storage = global_storage.join("storage.json");
+    if !slot_storage.exists() {
+        if let Ok(base_storage) = device::get_storage_path(Some("ide")) {
+            if base_storage.exists() {
+                let _ = std::fs::copy(&base_storage, &slot_storage);
+            }
+        }
+    }
+    if let Some(ref profile) = account.device_profile {
+        let _ = device::write_profile(&slot_storage, profile);
+    }
+
+    Ok((slot_dir, bin_base, app_data_subdir, keyring_service))
+}
+
+pub async fn launch_isolated_ide_slot(
+    account_id: String,
+    slot_id: Option<String>,
+    project_path: Option<String>,
+) -> Result<IdeSlotInfo, String> {
+    let mut account = crate::modules::account::load_account(&account_id)?;
+    if account.validation_blocked {
+        return Err(format!("Account {} requires verification.", account.email));
+    }
+
+    let fresh_token = crate::modules::oauth::ensure_fresh_token(&account.token, Some(&account.id)).await?;
+    if fresh_token.access_token != account.token.access_token {
+        account.token = fresh_token;
+        crate::modules::account::save_account(&account)?;
+    }
+
+    // Choose slot: explicit or first free slot in slot_1..slot_4
+    let chosen_slot = match slot_id.filter(|s| matches!(s.as_str(), "slot_1" | "slot_2" | "slot_3" | "slot_4")) {
+        Some(s) => s,
+        None => {
+            let active = get_active_ide_slots();
+            let free = ["slot_1", "slot_2", "slot_3", "slot_4"]
+                .iter()
+                .find(|&&cand| !active.iter().any(|a| a.slot_id == cand && a.is_running))
+                .copied()
+                .unwrap_or("slot_1");
+            free.to_string()
+        }
+    };
+
+    let (slot_dir, bin_base, app_data_subdir, keyring_service) =
+        prepare_slot_credentials_and_db(&chosen_slot, &account)?;
+
+    let ide_exe = process::get_antigravity_executable_path(Some("ide"))
+        .ok_or_else(|| "Antigravity IDE executable not found.".to_string())?;
+
+    let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
+    let shared_ext_dir = home.join(".antigravity-ide").join("extensions");
+
+    let mut cmd = Command::new(&ide_exe);
+    cmd.arg("--user-data-dir").arg(&slot_dir);
+    if shared_ext_dir.exists() {
+        cmd.arg("--extensions-dir").arg(&shared_ext_dir);
+    }
+    if let Some(ref proj) = project_path {
+        if !proj.trim().is_empty() {
+            cmd.arg(proj);
+        }
+    }
+    cmd.env("AGY_SHIELD_APP_DATA_DIR", app_data_subdir);
+    cmd.env("AGY_SHIELD_BIN_NAME", bin_base);
+    cmd.env("AGY_SHIELD_SLOT_ID", &chosen_slot);
+
+    #[cfg(target_os = "windows")]
+    {
+        use crate::utils::command::CommandExtWrapper;
+        cmd.creation_flags_windows();
+    }
+
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to launch isolated IDE slot {}: {}", chosen_slot, e))?;
+
+    let proj_name = project_path.as_ref().and_then(|p| {
+        std::path::Path::new(p)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_string())
+    });
+
+    let now_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let info = IdeSlotInfo {
+        slot_id: chosen_slot.clone(),
+        account_id: account.id.clone(),
+        email: account.email.clone(),
+        project_path,
+        project_name: proj_name,
+        keyring_slot: format!("{}:antigravity", keyring_service),
+        is_running: true,
+        pid: Some(child.id()),
+        memory_mb: 0.0,
+        updated_at: now_ts,
+    };
+
+    let mut map = load_ide_slots_map();
+    map.insert(chosen_slot, info.clone());
+    save_ide_slots_map(&map)?;
+
+    Ok(info)
+}
+
+pub async fn switch_ide_slot_account(slot_id: String, account_id: String) -> Result<IdeSlotInfo, String> {
+    if !matches!(slot_id.as_str(), "slot_1" | "slot_2" | "slot_3" | "slot_4") {
+        return Err(format!("Invalid slot_id: {}", slot_id));
+    }
+    let mut account = crate::modules::account::load_account(&account_id)?;
+    let fresh_token = crate::modules::oauth::ensure_fresh_token(&account.token, Some(&account.id)).await?;
+    if fresh_token.access_token != account.token.access_token {
+        account.token = fresh_token;
+        crate::modules::account::save_account(&account)?;
+    }
+
+    let (_slot_dir, _bin_base, _app_data, keyring_service) =
+        prepare_slot_credentials_and_db(&slot_id, &account)?;
+
+    // Refresh only this slot's isolated agy_sN daemon
+    refresh_ide_daemons_for_target(Some(&slot_id));
+
+    let now_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let mut map = load_ide_slots_map();
+    let existing_proj = map.get(&slot_id).and_then(|s| s.project_path.clone());
+    let existing_name = map.get(&slot_id).and_then(|s| s.project_name.clone());
+    let procs = find_running_slot_processes(&slot_id);
+
+    let info = IdeSlotInfo {
+        slot_id: slot_id.clone(),
+        account_id: account.id,
+        email: account.email,
+        project_path: existing_proj,
+        project_name: existing_name,
+        keyring_slot: format!("{}:antigravity", keyring_service),
+        is_running: !procs.is_empty(),
+        pid: procs.first().map(|p| p.0),
+        memory_mb: procs.iter().map(|p| p.1).sum(),
+        updated_at: now_ts,
+    };
+    map.insert(slot_id, info.clone());
+    save_ide_slots_map(&map)?;
+
+    Ok(info)
+}
+
+pub fn close_ide_slot(slot_id: String) -> Result<usize, String> {
+    let procs = find_running_slot_processes(&slot_id);
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let mut killed = 0;
+    for (pid_u32, _) in procs {
+        if let Some(proc) = system.process(sysinfo::Pid::from_u32(pid_u32)) {
+            if proc.kill() {
+                killed += 1;
+            }
+        }
+    }
+    Ok(killed)
 }
