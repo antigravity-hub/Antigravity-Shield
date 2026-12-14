@@ -494,7 +494,13 @@ pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
         return Ok(false);
     }
 
-    // Skip if dst exists and matches source length and already has "antigravide\0" patched
+    // Best-effort cleanup of previous .old binary
+    let old_path = bin_dir.join(format!("{}.old", dst_name));
+    if old_path.exists() {
+        let _ = std::fs::remove_file(&old_path);
+    }
+
+    // Skip if dst exists and matches source length and already has "antigravide\0gemide\0" patched
     let src_len = std::fs::metadata(&src_path).map(|m| m.len()).unwrap_or(0);
     if dst_path.exists() {
         let dst_len = std::fs::metadata(&dst_path).map(|m| m.len()).unwrap_or(0);
@@ -514,18 +520,29 @@ pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
         return Err("Could not locate auth keyring LEA sites in agy binary".to_string());
     }
 
-    // Replace destination (if running, stop agy_ide daemons first)
+    // Replace destination: on Windows, rename running .exe to .old (or terminate agy_ide processes)
     if dst_path.exists() {
-        if std::fs::rename(&tmp_path, &dst_path).is_err() {
-            refresh_ide_daemons_for_target(Some("ide"));
-            let _ = std::fs::remove_file(&dst_path);
-            std::fs::rename(&tmp_path, &dst_path)
-                .map_err(|e| format!("Failed to replace {:?}: {}", dst_path, e))?;
+        if std::fs::rename(&dst_path, &old_path).is_err() {
+            let mut system = sysinfo::System::new();
+            system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+            for (_pid, proc) in system.processes() {
+                let lower = proc.name().to_string_lossy().to_lowercase();
+                if lower == "agy_ide.exe" || lower == "agy_ide" {
+                    let _ = proc.kill();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = std::fs::remove_file(&old_path);
+            if std::fs::rename(&dst_path, &old_path).is_err() {
+                let _ = std::fs::remove_file(&dst_path);
+            }
         }
-    } else {
-        std::fs::rename(&tmp_path, &dst_path)
-            .map_err(|e| format!("Failed to finalize {:?}: {}", dst_path, e))?;
     }
+
+    std::fs::rename(&tmp_path, &dst_path)
+        .map_err(|e| format!("Failed to finalize {:?}: {}", dst_path, e))?;
+
+    let _ = std::fs::remove_file(&old_path);
 
     #[cfg(unix)]
     {
@@ -534,7 +551,7 @@ pub(crate) fn ensure_isolated_agy_binary() -> Result<bool, String> {
     }
 
     crate::modules::logger::log_info(&format!(
-        "[Desktop] Built isolated {:?} ({} auth keyring LEA sites patched -> gemini:antigravide)",
+        "[Desktop] Built isolated {:?} ({} auth keyring LEA sites patched -> gemide:antigravity)",
         dst_path, patched_count
     ));
     Ok(true)
