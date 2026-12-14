@@ -35,6 +35,10 @@ export const EcosystemHub: React.FC = () => {
 
   useEffect(() => {
     loadAll();
+    const hourlyTimer = setInterval(() => {
+      loadAll();
+    }, 60 * 60 * 1000);
+    return () => clearInterval(hourlyTimer);
   }, [loadAll]);
 
   const tabs = [

@@ -101,7 +101,11 @@ export async function fetchSkills(): Promise<SkillItem[]> {
     const override = localOverrides[local.id];
     skillMap.set(local.id, {
       ...local,
-      isEnabled: override?.isEnabled !== undefined ? override.isEnabled : local.isEnabled,
+      isEnabled: isTauri()
+        ? local.isEnabled
+        : override?.isEnabled !== undefined
+          ? override.isEnabled
+          : local.isEnabled,
       isInstalled: true,
       isLocal: true,
       sourceType: 'local',

@@ -130,6 +130,7 @@ pub struct ScanRoot {
     pub path: PathBuf,
     pub priority: u8,
     pub source_name: &'static str,
+    pub plugin_enabled: bool,
 }
 
 /// Parsed metadata from YAML frontmatter block.
@@ -817,6 +818,23 @@ pub fn parse_skill_markdown(
 // SCANNER & ROOT RESOLUTION
 // ============================================================================
 
+fn load_disabled_plugins(home: &Path) -> std::collections::HashSet<String> {
+    let mut disabled = std::collections::HashSet::new();
+    let cfg_path = home.join(".gemini").join("config").join("config.json");
+    if let Ok(raw) = fs::read_to_string(&cfg_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(plugins) = val.get("plugins").and_then(|v| v.as_object()) {
+                for (name, entry) in plugins {
+                    if entry.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+                        disabled.insert(name.clone());
+                    }
+                }
+            }
+        }
+    }
+    disabled
+}
+
 /// Returns all standard skill roots relative to the user's home directory.
 pub fn get_skill_scan_roots() -> Vec<ScanRoot> {
     let home = match dirs::home_dir() {
@@ -824,6 +842,7 @@ pub fn get_skill_scan_roots() -> Vec<ScanRoot> {
         None => return Vec::new(),
     };
 
+    let disabled_plugins = load_disabled_plugins(&home);
     let mut roots = Vec::new();
 
     // Priority 1: User Global Skills (~/.gemini/config/skills)
@@ -833,6 +852,18 @@ pub fn get_skill_scan_roots() -> Vec<ScanRoot> {
             path: primary,
             priority: 1,
             source_name: "global",
+            plugin_enabled: true,
+        });
+    }
+
+    // Priority 2: Shared Agents Skills (~/.agents/skills)
+    let agents_skills = home.join(".agents").join("skills");
+    if agents_skills.is_dir() {
+        roots.push(ScanRoot {
+            path: agents_skills,
+            priority: 2,
+            source_name: "agents",
+            plugin_enabled: true,
         });
     }
 
@@ -848,6 +879,7 @@ pub fn get_skill_scan_roots() -> Vec<ScanRoot> {
             path: custom,
             priority: 2,
             source_name: "custom-skills",
+            plugin_enabled: !disabled_plugins.contains("custom-skills"),
         });
     }
 
@@ -865,11 +897,27 @@ pub fn get_skill_scan_roots() -> Vec<ScanRoot> {
                             path: plugin_skills,
                             priority: 3,
                             source_name: "plugins",
+                            plugin_enabled: !disabled_plugins.contains(name),
                         });
                     }
                 }
             }
         }
+    }
+
+    // Priority 4: Antigravity Builtin Skills (~/.gemini/antigravity/builtin/skills)
+    let builtin = home
+        .join(".gemini")
+        .join("antigravity")
+        .join("builtin")
+        .join("skills");
+    if builtin.is_dir() {
+        roots.push(ScanRoot {
+            path: builtin,
+            priority: 4,
+            source_name: "builtin",
+            plugin_enabled: true,
+        });
     }
 
     roots
@@ -919,7 +967,7 @@ pub fn scan_installed_skills() -> Result<Vec<SkillItem>, String> {
                     &raw_content,
                     parent_name,
                     &root.path,
-                    !is_disabled,
+                    !is_disabled && root.plugin_enabled,
                     root.source_name,
                 );
                 let id = skill.id.clone();
@@ -975,7 +1023,7 @@ pub fn scan_installed_skills() -> Result<Vec<SkillItem>, String> {
                             &raw_content,
                             dir_name,
                             &path,
-                            !is_dir_disabled,
+                            !is_dir_disabled && root.plugin_enabled,
                             root.source_name,
                         );
                         skills_map.insert(id, (skill, root.priority));
