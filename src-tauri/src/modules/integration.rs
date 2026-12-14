@@ -806,7 +806,7 @@ pub fn sync_agy_chat_junctions() -> Result<bool, String> {
                 .args(["/C", "mklink", "/J"])
                 .arg(&dst)
                 .arg(&src)
-                .hide_window()
+                .creation_flags_windows()
                 .status()
                 .map_err(|e| format!("Failed to create junction for {}: {}", sub, e))?;
             if status.success() {
