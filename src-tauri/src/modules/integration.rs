@@ -642,18 +642,24 @@ pub(crate) fn write_to_file_credentials(account: &crate::models::Account) -> Res
     let json_str = serde_json::to_string_pretty(&creds)
         .map_err(|e| format!("Failed to serialize oauth_creds JSON: {}", e))?;
 
-    if let Err(e) = std::fs::write(&creds_path, json_str) {
-        crate::modules::logger::log_warn(&format!(
-            "[Desktop] Failed to write oauth_creds.json: {}",
-            e
-        ));
-        return Err(format!("Failed to write oauth_creds.json: {}", e));
-    }
+    let creds_unchanged = std::fs::read_to_string(&creds_path)
+        .map(|existing| existing == json_str)
+        .unwrap_or(false);
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&creds_path, std::fs::Permissions::from_mode(0o600));
+    if !creds_unchanged {
+        if let Err(e) = std::fs::write(&creds_path, &json_str) {
+            crate::modules::logger::log_warn(&format!(
+                "[Desktop] Failed to write oauth_creds.json: {}",
+                e
+            ));
+            return Err(format!("Failed to write oauth_creds.json: {}", e));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&creds_path, std::fs::Permissions::from_mode(0o600));
+        }
     }
 
     #[derive(serde::Serialize)]
@@ -669,11 +675,16 @@ pub(crate) fn write_to_file_credentials(account: &crate::models::Account) -> Res
 
     let accounts_path = gemini_dir.join("google_accounts.json");
     if let Ok(accounts_json_str) = serde_json::to_string_pretty(&accounts_info) {
-        let _ = std::fs::write(&accounts_path, accounts_json_str);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&accounts_path, std::fs::Permissions::from_mode(0o600));
+        let accounts_unchanged = std::fs::read_to_string(&accounts_path)
+            .map(|existing| existing == accounts_json_str)
+            .unwrap_or(false);
+        if !accounts_unchanged {
+            let _ = std::fs::write(&accounts_path, accounts_json_str);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&accounts_path, std::fs::Permissions::from_mode(0o600));
+            }
         }
     }
 

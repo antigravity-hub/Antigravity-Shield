@@ -119,17 +119,29 @@ pub fn apply_dual_target_proxy(platform_proxy: &str, ide_proxy: Option<&str>) ->
             platform_proxy
         };
 
-        let mut json_obj = if path.exists() {
+        let (existing_content, mut json_obj) = if path.exists() {
             match fs::read_to_string(&path) {
-                Ok(content) => serde_json::from_str::<serde_json::Value>(&content)
-                    .unwrap_or_else(|_| serde_json::json!({})),
-                Err(_) => serde_json::json!({}),
+                Ok(content) => {
+                    let parsed = serde_json::from_str::<serde_json::Value>(&content)
+                        .unwrap_or_else(|_| serde_json::json!({}));
+                    (Some(content), parsed)
+                }
+                Err(_) => (None, serde_json::json!({})),
             }
         } else {
-            serde_json::json!({})
+            (None, serde_json::json!({}))
         };
 
         if let Some(map) = json_obj.as_object_mut() {
+            let needs_update = map.get("http.proxy").and_then(|v| v.as_str()) != Some(target_url)
+                || map.get("http.proxySupport").and_then(|v| v.as_str()) != Some("override")
+                || map.get("http.proxyStrictSSL").and_then(|v| v.as_bool()) != Some(false);
+
+            if !needs_update && existing_content.is_some() {
+                modified_count += 1;
+                continue;
+            }
+
             map.insert("http.proxy".to_string(), serde_json::Value::String(target_url.to_string()));
             map.insert("http.proxySupport".to_string(), serde_json::Value::String("override".to_string()));
             map.insert("http.proxyStrictSSL".to_string(), serde_json::Value::Bool(false));
