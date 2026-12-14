@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router-dom';
 import AddAccountDialog from '../components/accounts/AddAccountDialog';
 import { showToast } from '../components/common/ToastContainer';
 import BestAccounts from '../components/dashboard/BestAccounts';
+import ActiveProjectsCard from '../components/dashboard/ActiveProjectsCard';
 import { findImageQuotaModel, findQuotaModel } from '../config/modelConfig';
 import CurrentAccount from '../components/dashboard/CurrentAccount';
 import NetworkHealthPulse from '../components/dashboard/NetworkHealthPulse';
@@ -321,6 +322,7 @@ function Dashboard() {
 
                 {/* 4. Fleet Velocity Radar & Predictive Runway */}
                 <FleetVelocityGauge accounts={accounts} currentAccount={currentAccount} />
+                <ActiveProjectsCard />
 
                 {/* 5. Fleet Intelligence Matrix (4 Obsidian Metric Cards) */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

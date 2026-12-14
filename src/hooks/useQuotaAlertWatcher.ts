@@ -414,42 +414,31 @@ export function useQuotaAlertWatcher() {
                     }
                 };
 
-                // ── Strategy A: Claude is depleted, but Gemini on this account is healthy (> 15%) ────────
-                // Zero-restart: Offer to focus app and continue with Gemini without restarting the app!
-                if (claudeDepleted && !geminiDepleted && currentScores.geminiScore > 15) {
-                    const claudeStandby = getRecommendedBestAccount(accounts, targetAccount.id, {
-                        category: 'claude',
-                        excludedAccountIds: otherActiveSlots,
-                        minQuotaThreshold: 15,
-                    });
-
-                    const hasClaudeStandby = Boolean(claudeStandby.account && claudeStandby.claudeScore > 15);
-                    const nextAccount = hasClaudeStandby ? claudeStandby.account : null;
-                    const candidateScore = hasClaudeStandby ? claudeStandby.claudeScore : 0;
-
-                    const switchTitle = t('notifications.model_switch_title', {
-                        defaultValue: 'Antigravity Shield - Claude Quota Depleted',
-                    });
-                    const switchMsg = t('notifications.model_switch_msg', {
-                        defaultValue: `Claude quota depleted. Gemini is ready (${currentScores.geminiScore}%). Switch model in chat to continue.`,
-                        score: currentScores.geminiScore,
-                    });
-
-                    (async () => {
-                        await triggerGracefulAutoSwitch(
-                            targetAccount,
-                            nextAccount,
-                            'Claude',
-                            candidateScore,
-                            switchTitle,
-                            switchMsg,
-                            { canFocusApp: true, geminiScore: currentScores.geminiScore }
-                        );
-                    })();
-                    break;
+                // ── Strategy A: Claude is depleted -> short notification only (never auto-switch for Claude) ──
+                if (claudeDepleted && !geminiDepleted) {
+                    const claudeAlertKey = `claude-depleted:${targetAccount.id}`;
+                    const lastClaudeAlert = lastAlertMap.get(claudeAlertKey) || 0;
+                    if (now - lastClaudeAlert >= ALERT_COOLDOWN_MS) {
+                        lastAlertMap.set(claudeAlertKey, now);
+                        const claudeTitle = t('notifications.model_switch_title', {
+                            defaultValue: 'Antigravity Shield - Claude Quota Depleted',
+                        });
+                        const claudeMsg = t('notifications.claude_depleted_short', {
+                            defaultValue: `${targetPrefix}Claude quota depleted (${targetAccount.email}). Gemini is at ${currentScores.geminiScore}% — continuing without switching.`,
+                            target: targetPrefix,
+                            email: targetAccount.email,
+                            score: currentScores.geminiScore,
+                        });
+                        showToast(claudeMsg, 'warning', 5000);
+                        sendDesktopNotification(claudeTitle, claudeMsg);
+                    }
+                    continue;
                 }
 
-                // ── Strategy B: True Account Depletion or Gemini Depleted ─────────────────────────────
+                // ── Strategy B: Gemini Depleted (Auto-Switch only on Gemini exhaustion) ─────────────────
+                if (!geminiDepleted) {
+                    continue;
+                }
                 // Determine primary depleted model dynamically:
                 const sortedCritical = [...criticalModels].sort((a, b) => {
                     if (a.percentage !== b.percentage) {

@@ -22,6 +22,8 @@ pub struct ToolkitHeartbeatPayload {
     pub ide: String,
     pub version: Option<String>,
     pub active_email: Option<String>,
+    #[serde(default)]
+    pub workspace_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,6 +37,10 @@ pub struct ToolkitConnectionStatus {
 }
 
 pub fn record_heartbeat(payload: ToolkitHeartbeatPayload) {
+    let ide_name = payload.ide.clone();
+    let email_opt = payload.active_email.clone();
+    let workspaces = payload.workspace_paths.clone();
+
     if let Ok(mut lock) = LAST_HEARTBEAT.write() {
         *lock = Some(Instant::now());
     }
@@ -46,6 +52,14 @@ pub fn record_heartbeat(payload: ToolkitHeartbeatPayload) {
     }
     if let Ok(mut lock) = ACTIVE_EMAIL.write() {
         *lock = payload.active_email;
+    }
+
+    if !workspaces.is_empty() {
+        if let Some(email) = email_opt.filter(|e| !e.trim().is_empty()) {
+            std::thread::spawn(move || {
+                record_project_account_activity(&workspaces, &email, &ide_name);
+            });
+        }
     }
 }
 
@@ -794,3 +808,316 @@ pub fn start_toolkit_auto_updater(_app_handle: Option<tauri::AppHandle>) {
     });
 }
 
+
+// ============================================================================
+// Project & Conversation Activity Telemetry (Cross-Account & Time-Windowed)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectAccountTouch {
+    pub email: String,
+    pub last_seen_ts: i64,
+    pub ide_env: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectConversationItem {
+    pub project_name: String,
+    pub workspace_path: String,
+    pub conversation_count: usize,
+    pub total_steps: i64,
+    pub latest_title: String,
+    pub last_activity_ts: i64,
+    pub accounts: Vec<ProjectAccountTouch>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectActivitySummary {
+    pub total_projects: usize,
+    pub projects: Vec<ProjectConversationItem>,
+}
+
+static PROJECT_ACTIVITY_LOCK: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn normalize_workspace_key(raw: &str) -> (String, String) {
+    let mut s = raw.trim().to_string();
+    if let Some(stripped) = s.strip_prefix("file:///") {
+        s = stripped.to_string();
+    } else if let Some(stripped) = s.strip_prefix("file://") {
+        s = stripped.to_string();
+    }
+    s = percent_decode(&s);
+    s = s.replace('\\', "/");
+    while s.ends_with('/') && s.len() > 3 {
+        s.pop();
+    }
+    #[cfg(target_os = "windows")]
+    let key = s.to_lowercase();
+    #[cfg(not(target_os = "windows"))]
+    let key = s.clone();
+    (key, s)
+}
+
+fn project_activity_file() -> Option<PathBuf> {
+    crate::modules::account::get_data_dir()
+        .ok()
+        .map(|d| d.join("project_activity.json"))
+}
+
+fn load_project_activity_map() -> std::collections::HashMap<String, Vec<ProjectAccountTouch>> {
+    let Some(path) = project_activity_file() else {
+        return std::collections::HashMap::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return std::collections::HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn record_project_account_activity(workspaces: &[String], email: &str, ide_name: &str) {
+    let Ok(_guard) = PROJECT_ACTIVITY_LOCK.lock() else {
+        return;
+    };
+    let Some(path) = project_activity_file() else {
+        return;
+    };
+
+    let now_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let mut map = load_project_activity_map();
+    let mut changed = false;
+
+    for ws in workspaces {
+        let (key, _) = normalize_workspace_key(ws);
+        if key.is_empty() {
+            continue;
+        }
+        let entries = map.entry(key).or_default();
+        if let Some(existing) = entries.iter_mut().find(|e| e.email.eq_ignore_ascii_case(email)) {
+            // Throttle disk writes to at most once every 60s per (workspace, email)
+            if now_ts - existing.last_seen_ts >= 60 || existing.ide_env != ide_name {
+                existing.last_seen_ts = now_ts;
+                existing.ide_env = ide_name.to_string();
+                changed = true;
+            }
+        } else {
+            entries.push(ProjectAccountTouch {
+                email: email.to_string(),
+                last_seen_ts: now_ts,
+                ide_env: ide_name.to_string(),
+            });
+            changed = true;
+        }
+    }
+
+    if !changed {
+        return;
+    }
+
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json_str) = serde_json::to_string_pretty(&map) {
+        let tmp = path.with_extension("json.tmp");
+        if let Ok(mut f) = std::fs::File::create(&tmp) {
+            use std::io::Write;
+            if f.write_all(json_str.as_bytes()).is_ok() && f.sync_all().is_ok() {
+                drop(f);
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+}
+
+fn parse_summary_timestamp(raw: &str) -> i64 {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let iso = if trimmed.len() > 10 && trimmed.as_bytes()[10] == b' ' {
+        format!("{}T{}", &trimmed[..10], &trimmed[11..])
+    } else {
+        trimmed.to_string()
+    };
+    chrono::DateTime::parse_from_rfc3339(&iso)
+        .map(|dt| dt.timestamp())
+        .unwrap_or(0)
+}
+
+pub fn get_project_conversation_activity(
+    hours: Option<u64>,
+    limit: Option<usize>,
+) -> Result<ProjectActivitySummary, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
+    let db_paths = [
+        home.join(".gemini").join("antigravity").join("conversation_summaries.db"),
+        home.join(".gemini").join("antigravity_ide").join("conversation_summaries.db"),
+    ];
+
+    struct ConvoRec {
+        title: String,
+        ts: i64,
+        steps: i64,
+        workspaces: Vec<String>,
+    }
+
+    let mut convos: std::collections::HashMap<String, ConvoRec> = std::collections::HashMap::new();
+
+    for db_path in db_paths {
+        if !db_path.exists() {
+            continue;
+        }
+        let Ok(conn) = rusqlite::Connection::open_with_flags(
+            &db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            continue;
+        };
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT conversation_id, title, last_modified_time, workspace_uris, step_count FROM conversation_summaries",
+        ) else {
+            continue;
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1).unwrap_or_default(),
+                row.get::<_, String>(2).unwrap_or_default(),
+                row.get::<_, String>(3).unwrap_or_default(),
+                row.get::<_, i64>(4).unwrap_or(0),
+            ))
+        }) else {
+            continue;
+        };
+
+        for row in rows.flatten() {
+            let (cid, title, lmt, ws_raw, steps) = row;
+            let ts = parse_summary_timestamp(&lmt);
+            let workspaces: Vec<String> = serde_json::from_str(&ws_raw).unwrap_or_default();
+            if workspaces.is_empty() {
+                continue;
+            }
+            let replace = convos.get(&cid).map(|c| ts > c.ts).unwrap_or(true);
+            if replace {
+                convos.insert(
+                    cid,
+                    ConvoRec {
+                        title,
+                        ts,
+                        steps,
+                        workspaces,
+                    },
+                );
+            }
+        }
+    }
+
+    let activity_map = load_project_activity_map();
+    let now_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let cutoff_ts = hours.map(|h| now_ts.saturating_sub((h * 3600) as i64));
+
+    struct Agg {
+        display_path: String,
+        count: usize,
+        steps: i64,
+        latest_title: String,
+        latest_ts: i64,
+    }
+
+    let mut by_project: std::collections::HashMap<String, Agg> = std::collections::HashMap::new();
+
+    for (_cid, rec) in convos {
+        if let Some(cutoff) = cutoff_ts {
+            if rec.ts < cutoff {
+                continue;
+            }
+        }
+        for ws in &rec.workspaces {
+            let (key, display) = normalize_workspace_key(ws);
+            if key.is_empty() {
+                continue;
+            }
+            let entry = by_project.entry(key).or_insert_with(|| Agg {
+                display_path: display.clone(),
+                count: 0,
+                steps: 0,
+                latest_title: String::new(),
+                latest_ts: 0,
+            });
+            entry.count += 1;
+            entry.steps += rec.steps;
+            if rec.ts >= entry.latest_ts {
+                entry.latest_ts = rec.ts;
+                if !rec.title.trim().is_empty() {
+                    entry.latest_title = rec.title.clone();
+                }
+            }
+        }
+    }
+
+    let mut projects: Vec<ProjectConversationItem> = by_project
+        .into_iter()
+        .map(|(key, agg)| {
+            let project_name = Path::new(&agg.display_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&agg.display_path)
+                .to_string();
+
+            let mut accounts = activity_map.get(&key).cloned().unwrap_or_default();
+            accounts.sort_by(|a, b| b.last_seen_ts.cmp(&a.last_seen_ts));
+
+            ProjectConversationItem {
+                project_name,
+                workspace_path: agg.display_path,
+                conversation_count: agg.count,
+                total_steps: agg.steps,
+                latest_title: if agg.latest_title.is_empty() {
+                    "Untitled Session".to_string()
+                } else {
+                    agg.latest_title
+                },
+                last_activity_ts: agg.latest_ts,
+                accounts,
+            }
+        })
+        .collect();
+
+    projects.sort_by(|a, b| b.last_activity_ts.cmp(&a.last_activity_ts));
+    let total_projects = projects.len();
+    if let Some(lim) = limit {
+        projects.truncate(lim);
+    }
+
+    Ok(ProjectActivitySummary {
+        total_projects,
+        projects,
+    })
+}
