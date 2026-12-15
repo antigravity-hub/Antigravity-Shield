@@ -829,6 +829,8 @@ pub struct ProjectConversationItem {
     pub latest_title: String,
     pub last_activity_ts: i64,
     pub accounts: Vec<ProjectAccountTouch>,
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -974,8 +976,8 @@ pub fn get_project_conversation_activity(
 ) -> Result<ProjectActivitySummary, String> {
     let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
     let db_paths = [
-        home.join(".gemini").join("antigravity").join("conversation_summaries.db"),
-        home.join(".gemini").join("antigravity_ide").join("conversation_summaries.db"),
+        ("platform", home.join(".gemini").join("antigravity").join("conversation_summaries.db")),
+        ("ide", home.join(".gemini").join("antigravity_ide").join("conversation_summaries.db")),
     ];
 
     struct ConvoRec {
@@ -983,11 +985,12 @@ pub fn get_project_conversation_activity(
         ts: i64,
         steps: i64,
         workspaces: Vec<String>,
+        source: &'static str,
     }
 
     let mut convos: std::collections::HashMap<String, ConvoRec> = std::collections::HashMap::new();
 
-    for db_path in db_paths {
+    for (source_name, db_path) in db_paths {
         if !db_path.exists() {
             continue;
         }
@@ -1021,7 +1024,10 @@ pub fn get_project_conversation_activity(
             if workspaces.is_empty() {
                 continue;
             }
-            let replace = convos.get(&cid).map(|c| ts > c.ts).unwrap_or(true);
+            let replace = convos
+                .get(&cid)
+                .map(|c| ts > c.ts || (ts == c.ts && source_name == "ide"))
+                .unwrap_or(true);
             if replace {
                 convos.insert(
                     cid,
@@ -1030,6 +1036,7 @@ pub fn get_project_conversation_activity(
                         ts,
                         steps,
                         workspaces,
+                        source: source_name,
                     },
                 );
             }
@@ -1049,6 +1056,7 @@ pub fn get_project_conversation_activity(
         steps: i64,
         latest_title: String,
         latest_ts: i64,
+        sources: std::collections::HashSet<String>,
     }
 
     let mut by_project: std::collections::HashMap<String, Agg> = std::collections::HashMap::new();
@@ -1070,9 +1078,11 @@ pub fn get_project_conversation_activity(
                 steps: 0,
                 latest_title: String::new(),
                 latest_ts: 0,
+                sources: std::collections::HashSet::new(),
             });
             entry.count += 1;
             entry.steps += rec.steps;
+            entry.sources.insert(rec.source.to_string());
             if rec.ts >= entry.latest_ts {
                 entry.latest_ts = rec.ts;
                 if !rec.title.trim().is_empty() {
@@ -1092,7 +1102,23 @@ pub fn get_project_conversation_activity(
                 .to_string();
 
             let mut accounts = activity_map.get(&key).cloned().unwrap_or_default();
+            if let Some(cutoff) = cutoff_ts {
+                accounts.retain(|a| a.last_seen_ts >= cutoff);
+            }
             accounts.sort_by(|a, b| b.last_seen_ts.cmp(&a.last_seen_ts));
+
+            let mut sources: Vec<String> = agg.sources.into_iter().collect();
+            for acc in &accounts {
+                let env_low = acc.ide_env.to_lowercase();
+                if env_low.contains("agy") || env_low.contains("cli") {
+                    if !sources.iter().any(|s| s == "cli") {
+                        sources.push("cli".to_string());
+                    }
+                } else if !env_low.is_empty() && !sources.iter().any(|s| s == "ide") {
+                    sources.push("ide".to_string());
+                }
+            }
+            sources.sort();
 
             ProjectConversationItem {
                 project_name,
@@ -1106,6 +1132,7 @@ pub fn get_project_conversation_activity(
                 },
                 last_activity_ts: agg.latest_ts,
                 accounts,
+                sources,
             }
         })
         .collect();

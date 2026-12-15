@@ -3,6 +3,7 @@
  * Repository: https://github.com/antigravity-hub/Antigravity-Shield
  */
 import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { FolderGit2, MessageSquare, Clock, RefreshCw, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +24,7 @@ interface ProjectConversationItem {
     latest_title: string;
     last_activity_ts: number;
     accounts: ProjectAccountTouch[];
+    sources?: string[];
 }
 
 interface ProjectActivitySummary {
@@ -51,6 +53,7 @@ function formatRelativeTime(tsSec: number): string {
 
 export default function ActiveProjectsCard() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const { accounts, currentAccount, activeTargetAccounts } = useAccountStore();
     const [hours, setHours] = useState<TimeWindowHours>(12);
     const [showAll, setShowAll] = useState(false);
@@ -162,9 +165,22 @@ export default function ActiveProjectsCard() {
                         >
                             <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">
-                                    <span className="text-xs font-bold text-gray-900 dark:text-base-content truncate">
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate('/accounts', { state: { projectPath: proj.workspace_path } })}
+                                        className="text-xs font-bold text-gray-900 dark:text-base-content truncate hover:underline cursor-pointer text-left"
+                                        title={t('dashboard.filter_accounts_by_project', 'Click to filter Accounts by this project')}
+                                    >
                                         {proj.project_name}
-                                    </span>
+                                    </button>
+                                    {(proj.sources || []).map((src) => (
+                                        <span
+                                            key={src}
+                                            className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-gray-200/80 dark:bg-base-300 text-gray-600 dark:text-gray-300 shrink-0"
+                                        >
+                                            {src}
+                                        </span>
+                                    ))}
                                     <span className="inline-flex items-center gap-1 text-[10px] text-gray-500 dark:text-gray-400 shrink-0">
                                         <MessageSquare className="w-3 h-3" />
                                         {proj.conversation_count}
@@ -181,18 +197,20 @@ export default function ActiveProjectsCard() {
 
                             <div className="flex flex-wrap items-center gap-1 shrink-0">
                                 {proj.accounts.slice(0, 3).map((acc) => (
-                                    <span
+                                    <button
+                                        type="button"
                                         key={`${proj.workspace_path}-${acc.email}`}
-                                        className="px-2 py-0.5 rounded-md text-[10px] font-medium border"
+                                        onClick={() => navigate('/accounts', { state: { email: acc.email } })}
+                                        className="px-2 py-0.5 rounded-md text-[10px] font-medium border hover:opacity-80 transition-opacity cursor-pointer"
                                         style={{
                                             backgroundColor: 'var(--color-badge-bg)',
                                             borderColor: 'var(--color-badge-border)',
                                             color: 'var(--color-accent)',
                                         }}
-                                        title={`${acc.email} (${acc.ide_env}) • ${formatRelativeTime(acc.last_seen_ts)}`}
+                                        title={`${acc.email} (${acc.ide_env}) • ${formatRelativeTime(acc.last_seen_ts)} — Click to filter`}
                                     >
                                         {acc.email.split('@')[0]} · {formatRelativeTime(acc.last_seen_ts)}
-                                    </span>
+                                    </button>
                                 ))}
                                 <button
                                     type="button"

@@ -10,6 +10,7 @@ import {
   Calendar,
   Clock,
   Download,
+  FolderGit2,
   LayoutGrid,
   List,
   RefreshCw,
@@ -38,6 +39,8 @@ import { showToast } from "../components/common/ToastContainer";
 import { exportAccounts } from "../services/accountService";
 import { useAccountStore } from "../stores/useAccountStore";
 import { useConfigStore } from "../stores/useConfigStore";
+import { useIdeSlotsStore } from "../stores/useIdeSlotsStore";
+import { ActiveIsolatedSlotsBar } from "../components/accounts/ActiveIsolatedSlotsBar";
 import { Account } from "../types/account";
 import { cn } from "../utils/cn";
 import { isTauri } from "../utils/env";
@@ -79,12 +82,25 @@ function Accounts() {
   const isAutoWarmEnabled = config?.scheduled_warmup?.enabled ?? true;
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedProjectFilter, setSelectedProjectFilter] = useState<string | null>(null);
+  const [showProjectsPanel, setShowProjectsPanel] = useState(false);
+  const { slots: ideSlots, projects: activeProjects, fetchSlots, fetchProjects } = useIdeSlotsStore();
 
-  // 监听来自 BestAccounts 等组件跳转传来的特定account email
   useEffect(() => {
-    const targetEmail = (location.state as { email?: string } | null)?.email;
-    if (targetEmail) {
-      setSearchQuery(targetEmail);
+    fetchSlots();
+    fetchProjects(168);
+  }, [fetchSlots, fetchProjects]);
+
+  useEffect(() => {
+    const state = location.state as { email?: string; projectPath?: string } | null;
+    if (state?.email) {
+      setSearchQuery(state.email);
+      setFilter('all');
+      setCurrentPage(1);
+    }
+    if (state?.projectPath) {
+      setSelectedProjectFilter(state.projectPath);
+      setShowProjectsPanel(true);
       setFilter('all');
       setCurrentPage(1);
     }
@@ -342,8 +358,16 @@ function Accounts() {
       });
     }
 
+    if (selectedProjectFilter) {
+      const normFilter = selectedProjectFilter.replace(/\\/g, '/').toLowerCase();
+      const proj = activeProjects.find((pr) => pr.workspace_path.replace(/\\/g, '/').toLowerCase() === normFilter);
+      const allowedEmails = new Set((proj?.accounts || []).map((a) => a.email.toLowerCase()));
+      const slotAccountIds = new Set(ideSlots.filter((sl) => sl.is_running && sl.project_path && sl.project_path.replace(/\\/g, '/').toLowerCase() === normFilter).map((sl) => sl.account_id));
+      result = result.filter((a) => allowedEmails.has(a.email.toLowerCase()) || slotAccountIds.has(a.id));
+    }
+
     return result;
-  }, [searchedAccounts, filter]);
+  }, [searchedAccounts, filter, selectedProjectFilter, activeProjects, ideSlots]);
 
   const getAccountQuotaScores = (account: Account) => {
     // 0. Usability/health check: accounts with errors, disabled or forbidden should be at the bottom
@@ -1287,6 +1311,17 @@ function Accounts() {
           {/* 左侧Action buttons组 */}
           <div className="flex flex-wrap items-center gap-1.5">
             <AddAccountDialog onAdd={handleAddAccount} showText={false} />
+            <button
+              type="button"
+              onClick={() => { setShowProjectsPanel((v) => !v); fetchProjects(168, true); }}
+              className={cn("px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 cursor-pointer", (showProjectsPanel || selectedProjectFilter) ? "shadow-sm" : "bg-white dark:bg-base-100 border-gray-200 dark:border-base-300 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-base-200")}
+              style={(showProjectsPanel || selectedProjectFilter) ? { backgroundColor: 'var(--color-badge-bg)', borderColor: 'var(--color-badge-border)', color: 'var(--color-accent)' } : undefined}
+              title={t('accounts.toggle_active_projects', 'Show Active Projects & Filter by Project')}
+            >
+              <FolderGit2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('accounts.projects_btn', 'Projects')}</span>
+              {activeProjects.length > 0 && <span className="px-1 rounded text-[10px] font-bold bg-black/10 dark:bg-white/10">{activeProjects.length}</span>}
+            </button>
 
             {selectedIds.size > 0 && (
               <>
@@ -1506,6 +1541,15 @@ function Accounts() {
           </div>
         </div>
       </div>
+
+      <ActiveIsolatedSlotsBar
+        accounts={accounts}
+        selectedProjectFilter={selectedProjectFilter}
+        onSelectProjectFilter={(pf) => { setSelectedProjectFilter(pf); setCurrentPage(1); }}
+        onSelectAccountEmail={(email) => { setSearchQuery((prev) => prev.toLowerCase() === email.toLowerCase() ? '' : email); setCurrentPage(1); }}
+        showProjectsPanel={showProjectsPanel}
+        onCloseProjectsPanel={() => setShowProjectsPanel(false)}
+      />
 
       {/* Account list content area */}
       <div className="flex-1 min-h-0 relative" ref={containerRef}>

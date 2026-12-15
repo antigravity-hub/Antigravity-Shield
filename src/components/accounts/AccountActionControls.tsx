@@ -26,6 +26,8 @@ import { Account } from '../../types/account';
 import { cn } from '../../utils/cn';
 import { getAccountExhaustionKind } from '../../utils/quota';
 import { useAccountStore } from '../../stores/useAccountStore';
+import { useIdeSlotsStore } from '../../stores/useIdeSlotsStore';
+import { IsolatedIdeButton } from './IsolatedIdeButton';
 import {
     AntigravityPlatformIcon,
     AntigravityIdeIcon,
@@ -73,6 +75,7 @@ export function AccountActionControls({
 }: AccountActionControlsProps) {
     const { t } = useTranslation();
     const { isTargetActiveForAccount } = useAccountStore();
+    const getRecentProjectsForAccount = useIdeSlotsStore((s) => s.getRecentProjectsForAccount);
     const isPlatformActive = isTargetActiveForAccount(account.id, 'platform');
     const isIdeActive = isTargetActiveForAccount(account.id, 'ide');
     const isCliActive = isTargetActiveForAccount(account.id, 'agy');
@@ -89,14 +92,23 @@ export function AccountActionControls({
                 ? t('dashboard.velocity_gauge.session_exhausted_title', '5-Hour Session Quota Exhausted (0% Remaining)')
                 : t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.');
         }
+        let baseLabel = '';
         if (isActive) {
-            if (target === 'platform') return t('accounts.platform_active', 'Antigravity Platform (Active)');
-            if (target === 'ide') return t('accounts.ide_active', 'Antigravity IDE (Active)');
-            return t('accounts.cli_active', 'Antigravity CLI (Active)');
+            if (target === 'platform') baseLabel = t('accounts.platform_active', 'Antigravity Platform (Active)');
+            else if (target === 'ide') baseLabel = t('accounts.ide_active', 'Antigravity IDE (Active)');
+            else baseLabel = t('accounts.cli_active', 'Antigravity CLI (Active)');
+        } else if (target === 'platform') {
+            baseLabel = t('accounts.switch_to_platform', 'Switch to Antigravity Platform');
+        } else if (target === 'ide') {
+            baseLabel = t('accounts.switch_to_ide', 'Switch to Antigravity IDE');
+        } else {
+            baseLabel = t('accounts.switch_to_agy', 'Switch to Antigravity CLI (agy)');
         }
-        if (target === 'platform') return t('accounts.switch_to_platform', 'Switch to Antigravity Platform');
-        if (target === 'ide') return t('accounts.switch_to_ide', 'Switch to Antigravity IDE');
-        return t('accounts.switch_to_agy', 'Switch to Antigravity CLI (agy)');
+
+        const recent = getRecentProjectsForAccount(account.email, target, 5);
+        if (recent.length === 0) return baseLabel;
+        const lines = recent.map((p) => `• ${p.project_name}`).join('\n');
+        return `${baseLabel}\n${t('accounts.recent_projects', 'Recent Projects')}:\n${lines}`;
     };
 
     const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -285,7 +297,16 @@ export function AccountActionControls({
             </div>
 
             {/* Quick Actions Group */}
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-1">
+                {/* Always-visible Isolated IDE Slot Button */}
+                <IsolatedIdeButton
+                    account={account}
+                    disabled={isSwitchDisabled}
+                    layout={layout}
+                />
+
+                <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/70 mx-0.5" />
+
                 {/* Refresh Quota Button */}
                 <button
                     type="button"
