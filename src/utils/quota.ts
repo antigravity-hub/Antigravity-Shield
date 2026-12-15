@@ -32,6 +32,18 @@ export function safeQuotaPercentage(fraction?: number | null): number {
 }
 
 /**
+ * Returns true for Pro Trial and Free tiers where only G4 Hydrogen quota is relevant in compact views.
+ */
+export function isHydrogenOnlyTier(subscriptionTier?: string | null): boolean {
+    if (!subscriptionTier) return false;
+    const tier = subscriptionTier.toLowerCase();
+    if (tier.includes('restricted') || tier.includes('3501')) return false;
+    if (tier.includes('ultra')) return false;
+    if (tier.includes('pro')) return tier.includes('trial');
+    return true;
+}
+
+/**
  * Extracts and calculates cycle reset information for an account given a target window type and model category.
  * windowType: 'weekly' for 7-day quota groups, or 'five_hour' for 5-hour quota groups.
  * category: 'gemini' | 'claude' (default: 'gemini')

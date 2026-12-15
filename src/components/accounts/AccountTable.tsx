@@ -54,7 +54,7 @@ import { QuotaItem } from './QuotaItem';
 import { WeeklyCountdown } from './WeeklyCountdown';
 import { MODEL_CONFIG, sortModels, getModelProtectionKey, resolveQuotaModels, ensurePinnedImageSelector, getModelShortDisplayName } from '../../config/modelConfig';
 import { categorizeModel } from '../../utils/modelCategory';
-import { getAccountExhaustionKind, getAccountFiveHourReset } from '../../utils/quota';
+import { getAccountExhaustionKind, getAccountFiveHourReset, isHydrogenOnlyTier } from '../../utils/quota';
 import { clusterAccountsByFamily, FamilyGroup } from '../../utils/familyGroup';
 import { cn } from '../../utils/cn';
 import { getValidationBlockedStatusLabel, isValidationBlockedTos } from './accountValidationStatus';
@@ -383,10 +383,7 @@ function AccountRowContent({
         config?.pinned_quota_models?.models || Object.keys(MODEL_CONFIG),
     );
 
-    const isTrialAccount = Boolean(
-        account.quota?.subscription_tier?.toLowerCase().includes('pro') &&
-        account.quota?.subscription_tier?.toLowerCase().includes('trial')
-    );
+    const isHydrogenOnly = isHydrogenOnlyTier(account.quota?.subscription_tier);
 
     // Filter models based on show_all flag
     const uniqueLabels = new Set<string>();
@@ -423,7 +420,7 @@ function AccountRowContent({
                 };
             }).filter((item): item is { id: string; label: string; protectedKey: string; data: ModelQuota | undefined } => item !== null)
     ).filter(m => {
-            if (isTrialAccount && !showAllQuotas) {
+            if (isHydrogenOnly && !showAllQuotas) {
                 return m.id.includes('hydrogen') || m.label.toLowerCase().includes('hydrogen');
             }
             const isHiddenThinking = m.id.includes('thinking') && (

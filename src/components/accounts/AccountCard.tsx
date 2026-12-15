@@ -15,7 +15,7 @@ import { getLiveLimitForModel } from '../../utils/liveLimit';
 import { AccountActionControls } from './AccountActionControls';
 import { WeeklyCountdown } from './WeeklyCountdown';
 import { useAccountStore } from '../../stores/useAccountStore';
-import { getAccountExhaustionKind, getAccountFiveHourReset, safeQuotaPercentage } from '../../utils/quota';
+import { getAccountExhaustionKind, getAccountFiveHourReset, isHydrogenOnlyTier, safeQuotaPercentage } from '../../utils/quota';
 import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl, isAccountTosViolation } from '../../utils/guideOpener';
 import { copyToClipboard } from '../../utils/clipboard';
 import { showToast } from '../common/ToastContainer';
@@ -149,14 +149,11 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
             }
         }
 
-        const isTrialAccount = Boolean(
-            account.quota?.subscription_tier?.toLowerCase().includes('pro') &&
-            account.quota?.subscription_tier?.toLowerCase().includes('trial')
-        );
+        const isHydrogenOnly = isHydrogenOnlyTier(account.quota?.subscription_tier);
 
         // Apply sorting and filter out legacy models
         return sortModels(models).filter(m => {
-            if (isTrialAccount && !showAllQuotas) {
+            if (isHydrogenOnly && !showAllQuotas) {
                 return m.id.toLowerCase().includes('hydrogen') || m.label.toLowerCase().includes('hydrogen');
             }
             return m.id !== 'claude-sonnet-4-6-thinking' && m.id !== 'claude-sonnet-4-5-thinking' && m.id !== 'claude-opus-4-5-thinking';
