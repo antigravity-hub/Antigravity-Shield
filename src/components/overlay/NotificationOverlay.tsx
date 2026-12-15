@@ -162,9 +162,15 @@ export const NotificationOverlay: React.FC = () => {
     useEffect(() => {
         let isMounted = true;
 
+        let orphanGuardTimer: ReturnType<typeof setTimeout> | null = null;
+
         // 1. Listen for dynamic show events emitted from backend or service
         const unlistenPromise = listen<OverlayPayload>('overlay-notification-show', (event) => {
             if (!isMounted) return;
+            if (orphanGuardTimer) {
+                clearTimeout(orphanGuardTimer);
+                orphanGuardTimer = null;
+            }
             const data = event.payload;
             setPayload(data);
             initTimer(data);
@@ -172,17 +178,33 @@ export const NotificationOverlay: React.FC = () => {
 
         // 2. Instant hydration fallback: check if payload was already stored in backend static state
         getFloatingOverlayPayload().then((cached) => {
-            if (isMounted && cached && !payloadRef.current) {
+            if (!isMounted || payloadRef.current) return;
+            if (cached) {
                 setPayload(cached);
                 initTimer(cached);
+            } else {
+                // Orphan window guard: if visible without any payload, auto-hide instead of hanging forever
+                orphanGuardTimer = setTimeout(() => {
+                    if (isMounted && !payloadRef.current) {
+                        closeOverlay();
+                    }
+                }, 2000);
             }
         }).catch((err) => {
             console.warn('[NotificationOverlay] Failed to fetch initial cached payload:', err);
+            orphanGuardTimer = setTimeout(() => {
+                if (isMounted && !payloadRef.current) {
+                    closeOverlay();
+                }
+            }, 2000);
         });
 
         return () => {
             isMounted = false;
             unlistenPromise.then((unlisten) => unlisten());
+            if (orphanGuardTimer) {
+                clearTimeout(orphanGuardTimer);
+            }
             if (timerRef.current) {
                 clearInterval(timerRef.current);
                 clearTimeout(timerRef.current);
@@ -191,17 +213,20 @@ export const NotificationOverlay: React.FC = () => {
                 clearTimeout(safetyTimerRef.current);
             }
         };
-    }, [initTimer]);
+    }, [initTimer, closeOverlay]);
 
     // Keyboard shortcuts: Enter = Action (Focus App or Switch), Space = Snooze, Esc = Cancel
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             const current = payloadRef.current;
-            if (!current) return;
 
             if (e.key === 'Escape') {
                 e.preventDefault();
-                handleAction('cancel');
+                if (current) {
+                    handleAction('cancel');
+                } else {
+                    closeOverlay();
+                }
                 return;
             }
 

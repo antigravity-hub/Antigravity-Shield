@@ -396,6 +396,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                .with_denylist(&["notification-overlay"])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
@@ -453,6 +454,11 @@ pub fn run() {
             }
 
             let is_minimized_launch = std::env::args().any(|arg| arg == "--minimized" || arg == "-m");
+            if let Some(overlay_win) = app.get_webview_window("notification-overlay") {
+                if modules::overlay::get_overlay_payload().is_none() {
+                    let _ = overlay_win.hide();
+                }
+            }
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 let _ = window.set_decorations(true);
