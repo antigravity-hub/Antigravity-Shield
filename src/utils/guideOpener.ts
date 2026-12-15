@@ -16,8 +16,8 @@ export function openVerificationGuide() {
 /**
  * Open the QR Code scanning modal for instant phone camera verification.
  */
-export function openVerificationQrModal(email: string, url: string) {
-    window.dispatchEvent(new CustomEvent('open-verification-qr', { detail: { email, url } }));
+export function openVerificationQrModal(email: string, url: string, accountId?: string) {
+    window.dispatchEvent(new CustomEvent('open-verification-qr', { detail: { email, url, accountId } }));
 }
 
 /**

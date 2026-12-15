@@ -481,7 +481,7 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
                                     {showQrCode && (
                                         <div className="mt-3 p-4 bg-white dark:bg-base-100 rounded-xl border border-blue-200 dark:border-blue-800/60 flex flex-col items-center justify-center gap-2.5 shadow-sm">
                                             <div className="p-2.5 rounded-lg shadow-inner border border-gray-100 dark:border-gray-800" style={{ backgroundColor: '#ffffff' }}>
-                                                <QRCode value={actionUrl} size={150} bordered={false} color="#000000" bgColor="#ffffff" />
+                                                <QRCode value={actionUrl} size={220} errorLevel="L" bordered={false} color="#000000" bgColor="#ffffff" />
                                             </div>
                                             <p className="text-[11px] text-gray-600 dark:text-gray-300 text-center max-w-xs font-medium">
                                                 {t('accounts.scan_with_phone_hint', 'Scan this QR code with the camera on another mobile phone to verify. Using mobile data (4G/5G) avoids desktop IP blocks.')}

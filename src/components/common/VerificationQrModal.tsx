@@ -2,7 +2,7 @@
  * Antigravity Shield — AI Proxy & Fleet Management Engine
  * Repository: https://github.com/antigravity-hub/Antigravity-Shield
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { QRCode } from 'antd';
 import {
@@ -11,28 +11,82 @@ import {
     ExternalLink,
     Copy,
     BookOpen,
-    Smartphone
+    Smartphone,
+    RefreshCw,
+    CheckCircle2,
+    AlertTriangle
 } from 'lucide-react';
-import { openVerificationGuide, openExternalUrl } from '../../utils/guideOpener';
+import { openVerificationGuide, openExternalUrl, cleanValidationUrl } from '../../utils/guideOpener';
 import { copyToClipboard } from '../../utils/clipboard';
+import { recheckAccount } from '../../services/accountService';
+import { useAccountStore } from '../../stores/useAccountStore';
 import { showToast } from './ToastContainer';
 
 interface QrModalDetail {
     email: string;
     url: string;
+    accountId?: string;
 }
 
 export const VerificationQrModal: React.FC = () => {
     const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState<boolean>(false);
     const [modalData, setModalData] = useState<QrModalDetail | null>(null);
+    const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+    const [isFreshLink, setIsFreshLink] = useState<boolean>(false);
+    const [refreshError, setRefreshError] = useState<string | null>(null);
+
+    const refreshVerificationUrl = useCallback(async (accountId: string, silent = false) => {
+        setIsRefreshing(true);
+        setRefreshError(null);
+        try {
+            const res = await recheckAccount(accountId);
+            if (res.verdict === 'healthy' || res.probe?.healthy) {
+                await useAccountStore.getState().fetchAccounts();
+                showToast(
+                    t('accounts.verification_cleared', 'Account verified and unlocked!'),
+                    'success'
+                );
+                setIsOpen(false);
+                return;
+            }
+            if (res.probe?.url) {
+                const freshUrl = cleanValidationUrl(res.probe.url);
+                setModalData((prev) => (prev ? { ...prev, url: freshUrl } : prev));
+                setIsFreshLink(true);
+                if (!silent) {
+                    showToast(
+                        t('accounts.validation_url_refreshed', 'Fresh verification link fetched'),
+                        'success'
+                    );
+                }
+            } else if (!silent) {
+                setRefreshError(
+                    t('accounts.validation_url_refresh_empty', 'No new link returned by Google. Try Method 2 below.')
+                );
+            }
+        } catch (err: any) {
+            if (!silent) {
+                setRefreshError(
+                    err?.message || t('accounts.validation_url_refresh_failed', 'Failed to refresh verification link')
+                );
+            }
+        } finally {
+            setIsRefreshing(false);
+        }
+    }, [t]);
 
     useEffect(() => {
         const handleOpen = (e: Event) => {
             const customEvent = e as CustomEvent<QrModalDetail>;
             if (customEvent.detail?.url) {
                 setModalData(customEvent.detail);
+                setIsFreshLink(false);
+                setRefreshError(null);
                 setIsOpen(true);
+                if (customEvent.detail.accountId) {
+                    void refreshVerificationUrl(customEvent.detail.accountId, true);
+                }
             }
         };
 
@@ -49,7 +103,7 @@ export const VerificationQrModal: React.FC = () => {
             window.removeEventListener('open-verification-qr', handleOpen);
             window.removeEventListener('keydown', handleKeyDown);
         };
-    }, [isOpen]);
+    }, [isOpen, refreshVerificationUrl]);
 
     if (!isOpen || !modalData) return null;
 
@@ -74,9 +128,19 @@ export const VerificationQrModal: React.FC = () => {
             {/* Modal Container */}
             <div className="relative flex flex-col bg-white dark:bg-[#12141a] border border-gray-200 dark:border-gray-800 shadow-2xl rounded-2xl overflow-hidden z-10 w-full max-w-md transition-all duration-300">
                 {/* Header */}
-                <div className="flex items-center justify-between px-5 py-4 bg-gradient-to-r from-blue-500/10 via-indigo-500/5 to-transparent border-b border-gray-200 dark:border-gray-800">
+                <div
+                    className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-gray-800"
+                    style={{ background: 'linear-gradient(to right, var(--color-badge-bg), transparent)' }}
+                >
                     <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="p-2 rounded-xl bg-blue-500/20 text-blue-600 dark:text-blue-400 shrink-0 border border-blue-500/30">
+                        <div
+                            className="p-2 rounded-xl shrink-0 border"
+                            style={{
+                                backgroundColor: 'var(--color-badge-bg)',
+                                borderColor: 'var(--color-badge-border)',
+                                color: 'var(--color-accent)',
+                            }}
+                        >
                             <QrCode className="w-5 h-5" />
                         </div>
                         <div className="min-w-0">
@@ -94,7 +158,7 @@ export const VerificationQrModal: React.FC = () => {
                     <button
                         type="button"
                         onClick={() => setIsOpen(false)}
-                        className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-colors active:scale-95"
+                        className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-colors active:scale-95 cursor-pointer"
                         title={t('common.close', 'Close (ESC)')}
                     >
                         <X className="w-5 h-5" />
@@ -102,50 +166,114 @@ export const VerificationQrModal: React.FC = () => {
                 </div>
 
                 {/* Content */}
-                <div className="p-5 flex flex-col items-center gap-4">
-                    {/* QR Code Container */}
+                <div className="p-5 flex flex-col items-center gap-3.5">
+                    {/* Freshness Status Pill */}
+                    <div className="flex items-center justify-center gap-1.5 min-h-[22px]">
+                        {isRefreshing ? (
+                            <span
+                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+                                style={{
+                                    backgroundColor: 'var(--color-badge-bg)',
+                                    borderColor: 'var(--color-badge-border)',
+                                    color: 'var(--color-accent)',
+                                }}
+                            >
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                                {t('accounts.refreshing_validation_url', 'Fetching fresh link...')}
+                            </span>
+                        ) : isFreshLink ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                                <CheckCircle2 className="w-3 h-3" />
+                                {t('accounts.fresh_validation_url_ready', 'Fresh link ready (expires in a few mins)')}
+                            </span>
+                        ) : null}
+                    </div>
+
+                    {/* QR Code Container (larger size + errorLevel L for long Google URLs) */}
                     <div
-                        className="p-3 rounded-2xl shadow-md border border-gray-200 dark:border-gray-700 flex items-center justify-center"
+                        className="p-4 rounded-2xl shadow-md border border-gray-200 dark:border-gray-700 flex items-center justify-center"
                         style={{ backgroundColor: '#ffffff' }}
                     >
                         <QRCode
                             value={modalData.url}
-                            size={200}
+                            size={256}
+                            errorLevel="L"
                             bordered={false}
                             color="#000000"
                             bgColor="#ffffff"
                         />
                     </div>
 
-                    {/* Instructions */}
-                    <div className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/40 rounded-xl p-3 text-center space-y-1.5 w-full">
-                        <div className="flex items-center justify-center gap-1.5 text-blue-800 dark:text-blue-300 font-bold text-xs">
+                    {/* Instructions & Session Expiry Hint */}
+                    <div
+                        className="rounded-xl p-3 text-center space-y-1.5 w-full border"
+                        style={{
+                            backgroundColor: 'var(--color-badge-bg)',
+                            borderColor: 'var(--color-badge-border)',
+                        }}
+                    >
+                        <div
+                            className="flex items-center justify-center gap-1.5 font-bold text-xs"
+                            style={{ color: 'var(--color-accent)' }}
+                        >
                             <Smartphone className="w-4 h-4" />
                             <span>{t('accounts.scan_with_phone_tooltip', 'Scan with another phone')}</span>
                         </div>
-                        <p className="text-[11px] text-blue-700/90 dark:text-blue-300/90 leading-relaxed font-medium">
-                            {t('accounts.scan_with_phone_hint', 'Scan this QR code with the camera on another mobile phone to verify. Using mobile data (4G/5G) avoids desktop IP blocks.')}
+                        <p className="text-[11px] text-gray-700 dark:text-gray-300 leading-relaxed font-medium">
+                            {t(
+                                'accounts.scan_with_phone_session_hint',
+                                'Sign in to this Google account in your browser first. Links expire quickly — if you see "Your session ended", click Refresh Link or use Method 2.'
+                            )}
                         </p>
                     </div>
 
+                    {refreshError && (
+                        <div className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{refreshError}</span>
+                        </div>
+                    )}
+
                     {/* Action Buttons */}
-                    <div className="grid grid-cols-2 gap-2 w-full pt-1">
+                    <div className="flex flex-col gap-2 w-full pt-0.5">
                         <button
                             type="button"
                             onClick={() => openExternalUrl(modalData.url)}
-                            className="flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer"
+                            className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold text-white rounded-xl transition-all shadow-sm active:scale-[0.98] cursor-pointer"
+                            style={{ backgroundColor: 'var(--color-primary-btn)' }}
+                            onMouseEnter={(e) => {
+                                e.currentTarget.style.backgroundColor = 'var(--color-primary-btn-hover)';
+                            }}
+                            onMouseLeave={(e) => {
+                                e.currentTarget.style.backgroundColor = 'var(--color-primary-btn)';
+                            }}
                         >
                             <ExternalLink className="w-3.5 h-3.5" />
                             <span>{t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
                         </button>
-                        <button
-                            type="button"
-                            onClick={handleCopy}
-                            className="flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-xl transition-all border border-gray-200 dark:border-gray-700 active:scale-95 cursor-pointer"
-                        >
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>{t('accounts.copy_validation_url', 'Copy Link')}</span>
-                        </button>
+
+                        <div className={`grid gap-2 w-full ${modalData.accountId ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                            <button
+                                type="button"
+                                onClick={handleCopy}
+                                className="flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-xl transition-all border border-gray-200 dark:border-gray-700 active:scale-95 cursor-pointer"
+                            >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>{t('accounts.copy_validation_url', 'Copy Link')}</span>
+                            </button>
+
+                            {modalData.accountId && (
+                                <button
+                                    type="button"
+                                    disabled={isRefreshing}
+                                    onClick={() => void refreshVerificationUrl(modalData.accountId!, false)}
+                                    className="flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-60 text-gray-800 dark:text-gray-200 rounded-xl transition-all border border-gray-200 dark:border-gray-700 active:scale-95 cursor-pointer"
+                                >
+                                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                                    <span>{t('accounts.refresh_validation_url_btn', 'Refresh Link')}</span>
+                                </button>
+                            )}
+                        </div>
                     </div>
 
                     {/* Divider & Method 2 fallback button */}

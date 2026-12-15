@@ -809,7 +809,15 @@
     "water_remaining": "{{pct}}% water remaining",
     "velocity_tooltip": "Velocity: {{burn}}%/hr • {{status}}",
     "deficit_status": "⚠️ Deficit: {{hours}}h before reset",
-    "sustainable_buffer": "✓ Sustainable buffer"
+    "sustainable_buffer": "✓ Sustainable buffer",
+    "verification_cleared": "Account verified and unlocked!",
+    "validation_url_refreshed": "Fresh verification link fetched",
+    "validation_url_refresh_empty": "No new link returned by Google. Try Method 2 below.",
+    "validation_url_refresh_failed": "Failed to refresh verification link",
+    "refreshing_validation_url": "Fetching fresh link...",
+    "fresh_validation_url_ready": "Fresh link ready (expires in a few mins)",
+    "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
+    "refresh_validation_url_btn": "Refresh Link"
   },
   "settings": {
     "save": "Simpan Tetapan",

@@ -552,7 +552,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                                 type="button"
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    openVerificationQrModal(account.email, validationUrl!);
+                                                    openVerificationQrModal(account.email, validationUrl!, account.id);
                                                 }}
                                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 rounded-lg border border-blue-300/60 dark:border-blue-700/60 transition-all duration-200 active:scale-95 cursor-pointer"
                                                 title={t('accounts.scan_with_phone_tooltip', 'Show QR code to scan with another mobile phone')}

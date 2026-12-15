@@ -809,7 +809,15 @@
     "water_remaining": "{{pct}}٪ آب باقی‌مانده",
     "velocity_tooltip": "نرخ مصرف: {{burn}}٪/ساعت • {{status}}",
     "deficit_status": "⚠️ کسری: {{hours}} ساعت قبل از بازنشانی",
-    "sustainable_buffer": "✓ بافر پایدار"
+    "sustainable_buffer": "✓ بافر پایدار",
+    "verification_cleared": "حساب تأیید و آزاد شد!",
+    "validation_url_refreshed": "لینک احراز هویت تازه دریافت شد",
+    "validation_url_refresh_empty": "لینک جدیدی از گوگل برنگشت؛ روش دوم را امتحان کنید.",
+    "validation_url_refresh_failed": "دریافت لینک تازه با خطا مواجه شد",
+    "refreshing_validation_url": "در حال دریافت لینک تازه...",
+    "fresh_validation_url_ready": "لینک تازه آماده است (چند دقیقه اعتبار دارد)",
+    "scan_with_phone_session_hint": "ابتدا در مرورگر با همین حساب گوگل وارد شوید. این لینک‌ها سریع منقضی می‌شوند — اگر خطای «Your session ended» دیدید، دکمه «بروزرسانی لینک» یا روش دوم را بزنید.",
+    "refresh_validation_url_btn": "بروزرسانی لینک"
   },
   "settings": {
     "save": "ذخیره تنظیمات",
