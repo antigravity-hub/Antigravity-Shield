@@ -1732,7 +1732,7 @@ impl SystemIntegration for SystemManager {
 // Multi-Slot Isolated IDE Management (Slot 1..4)
 // ============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct IdeSlotInfo {
     pub slot_id: String,
     pub account_id: String,

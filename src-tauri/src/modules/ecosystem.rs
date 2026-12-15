@@ -268,9 +268,10 @@ fn build_rule_item(
         .unwrap_or_else(|| default_trigger.to_string());
 
     let path_str = path.to_string_lossy().to_string();
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(path_str.trim_end_matches(".disabled").as_bytes());
     let id = format!(
-        "rule-{:x}",
-        md5::compute(path_str.trim_end_matches(".disabled").as_bytes())
+        "rule-{}",
+        digest[..8].iter().map(|b| format!("{:02x}", b)).collect::<String>()
     );
 
     Some(RuleItem {
