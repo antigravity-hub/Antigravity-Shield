@@ -469,6 +469,18 @@ pub fn run() {
             // 立即启动管理service器 (8045)，以便 Web 端能访问
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                // Self-heal IDE isolation patch on startup (handles Antigravity IDE auto-updates) + reap stale hub_*.json every 30s
+                tauri::async_runtime::spawn(async move {
+                    let _ = modules::integration::ensure_ide_isolated_app_data_dir();
+                    modules::integration::cleanup_all_stale_hub_discovery_files();
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+                    interval.tick().await;
+                    loop {
+                        interval.tick().await;
+                        modules::integration::cleanup_all_stale_hub_discovery_files();
+                    }
+                });
+
                 // Load config
                 match modules::config::load_app_config() {
                     Ok(config) => {

@@ -1349,6 +1349,113 @@ pub(crate) fn write_to_file_credentials(account: &crate::models::Account) -> Res
 
 /// Helper: Send /Restart RPC to active agy.exe language server daemons
 /// or safely terminate/restart stale daemons to ensure credentials are not cached in RAM.
+#[derive(serde::Deserialize)]
+struct HubDiscovery {
+    pid: Option<u32>,
+    #[serde(rename = "httpPort")]
+    http_port: Option<u16>,
+    #[serde(rename = "csrfToken")]
+    csrf_token: Option<String>,
+}
+
+fn is_hub_process_alive(pid_val: u32, system: &sysinfo::System) -> bool {
+    let pid_sys = sysinfo::Pid::from_u32(pid_val);
+    match system.process(pid_sys) {
+        Some(proc) => {
+            let proc_name = proc.name().to_string_lossy().to_lowercase();
+            proc_name.contains("agy") || proc_name.contains("language_server")
+        }
+        None => false,
+    }
+}
+
+fn cleanup_stale_hub_files_in_dir(daemon_dir: &std::path::Path, system: &sysinfo::System) -> usize {
+    if !daemon_dir.exists() {
+        return 0;
+    }
+    let entries = match std::fs::read_dir(daemon_dir) {
+        Ok(e) => e,
+        Err(_) => return 0,
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !(filename.starts_with("hub_") && filename.ends_with(".json")) {
+            continue;
+        }
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let should_remove = match serde_json::from_str::<HubDiscovery>(&content) {
+            Ok(hub_data) => match hub_data.pid {
+                Some(pid_val) => !is_hub_process_alive(pid_val, system),
+                None => true,
+            },
+            Err(_) => {
+                // Corrupt or 0-byte discovery file: remove if older than 10s so we never race a writer
+                std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .map(|age| age > Duration::from_secs(10))
+                    .unwrap_or(false)
+            }
+        };
+        if should_remove && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+pub(crate) fn cleanup_stale_hub_discovery_files_for_target(target_ide: Option<&str>) {
+    let home = match dirs::home_dir() {
+        Some(h) => h,
+        None => return,
+    };
+    let (_bin, app_data_subdir, _svc) = slot_config(target_ide);
+    let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
+    if !daemon_dir.exists() {
+        return;
+    }
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let removed = cleanup_stale_hub_files_in_dir(&daemon_dir, &system);
+    if removed > 0 {
+        crate::modules::logger::log_info(&format!(
+            "[Desktop] Cleaned up {} stale hub discovery file(s) in {:?}",
+            removed, daemon_dir
+        ));
+    }
+}
+
+pub(crate) fn cleanup_all_stale_hub_discovery_files() {
+    let home = match dirs::home_dir() {
+        Some(h) => h,
+        None => return,
+    };
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+
+    let mut total_removed = 0usize;
+    for target in [None, Some("ide"), Some("slot_1"), Some("slot_2"), Some("slot_3"), Some("slot_4")] {
+        let (_bin, app_data_subdir, _svc) = slot_config(target);
+        let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
+        total_removed += cleanup_stale_hub_files_in_dir(&daemon_dir, &system);
+    }
+    if total_removed > 0 {
+        crate::modules::logger::log_info(&format!(
+            "[Desktop] Background reaper cleaned up {} stale hub discovery file(s)",
+            total_removed
+        ));
+    }
+}
+
 pub(crate) fn refresh_ide_daemons() {
     refresh_ide_daemons_for_target(None);
 }
@@ -1368,15 +1475,6 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
         Ok(e) => e,
         Err(_) => return,
     };
-
-    #[derive(serde::Deserialize)]
-    struct HubDiscovery {
-        pid: Option<u32>,
-        #[serde(rename = "httpPort")]
-        http_port: Option<u16>,
-        #[serde(rename = "csrfToken")]
-        csrf_token: Option<String>,
-    }
 
     let mut system = sysinfo::System::new();
     system.refresh_processes(sysinfo::ProcessesToUpdate::All);
@@ -1398,7 +1496,18 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
 
                 let hub_data: HubDiscovery = match serde_json::from_str(&content) {
                     Ok(d) => d,
-                    Err(_) => continue,
+                    Err(_) => {
+                        let is_old_corrupt = std::fs::metadata(&path)
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .map(|age| age > Duration::from_secs(10))
+                            .unwrap_or(false);
+                        if is_old_corrupt {
+                            let _ = std::fs::remove_file(&path);
+                        }
+                        continue;
+                    }
                 };
 
                 if let Some(pid_val) = hub_data.pid {
@@ -1460,6 +1569,9 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
                                 ));
                                 let _ = proc.kill();
                             }
+                        } else {
+                            // PID reused by an unrelated process: remove stale discovery file
+                            let _ = std::fs::remove_file(&path);
                         }
                     } else {
                         // Stale discovery file from dead process: clean it up
@@ -1943,6 +2055,9 @@ pub async fn launch_isolated_ide_slot(
         use crate::utils::command::CommandExtWrapper;
         cmd.creation_flags_windows();
     }
+
+    // Clean stale hub_*.json files before spawning so the new IDE window never connects to a dead port
+    cleanup_stale_hub_discovery_files_for_target(Some(&chosen_slot));
 
     let child = cmd
         .spawn()
