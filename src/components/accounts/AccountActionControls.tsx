@@ -17,7 +17,7 @@ import {
     Download,
     Trash2,
     Loader2,
-    FolderGit2
+    AppWindow
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -178,7 +178,7 @@ export function AccountActionControls({
             {/* Primary Target Switch Hub */}
             <div 
                 className={cn(
-                    "flex items-center rounded-xl p-0.5 border shadow-sm transition-all gap-0.5",
+                    "flex items-center shrink-0 rounded-xl p-0.5 border shadow-sm transition-all gap-0.5",
                     account.validation_blocked
                         ? "bg-amber-500/10 dark:bg-amber-500/15 border-amber-500/40 shadow-amber-500/10"
                         : isAnyActive
@@ -197,7 +197,7 @@ export function AccountActionControls({
                 <button
                     type="button"
                     className={cn(
-                        "p-1 rounded-lg transition-all relative group/btn",
+                        "p-1 shrink-0 rounded-lg transition-all relative group/btn",
                         isSwitchDisabled
                             ? "opacity-50 cursor-not-allowed"
                             : isPlatformActive
@@ -215,9 +215,9 @@ export function AccountActionControls({
                     title={getSwitchTooltip('platform', isPlatformActive)}
                 >
                     {isPlatformActive && (
-                        <span className="absolute -top-1 -right-0.5 flex h-2.5 w-2.5 z-10 pointer-events-none">
+                        <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 z-10 pointer-events-none">
                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-80" style={{ backgroundColor: 'var(--color-accent)' }}></span>
-                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 ring-2 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                         </span>
                     )}
                     {isSwitching && (switchingTarget === 'platform' || !switchingTarget) ? (
@@ -231,7 +231,7 @@ export function AccountActionControls({
                 <button
                     type="button"
                     className={cn(
-                        "p-1 rounded-lg transition-all relative group/btn",
+                        "p-1 shrink-0 rounded-lg transition-all relative group/btn",
                         isSwitchDisabled
                             ? "opacity-50 cursor-not-allowed"
                             : isIdeActive
@@ -249,9 +249,9 @@ export function AccountActionControls({
                     title={getSwitchTooltip('ide', isIdeActive)}
                 >
                     {isIdeActive && (
-                        <span className="absolute -top-1 -right-0.5 flex h-2.5 w-2.5 z-10 pointer-events-none">
+                        <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 z-10 pointer-events-none">
                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-80" style={{ backgroundColor: 'var(--color-accent)' }}></span>
-                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 ring-2 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                         </span>
                     )}
                     {isSwitching && switchingTarget === 'ide' ? (
@@ -265,7 +265,7 @@ export function AccountActionControls({
                 <button
                     type="button"
                     className={cn(
-                        "p-1 rounded-lg transition-all relative group/btn",
+                        "p-1 shrink-0 rounded-lg transition-all relative group/btn",
                         isSwitchDisabled
                             ? "opacity-50 cursor-not-allowed"
                             : isCliActive
@@ -283,9 +283,9 @@ export function AccountActionControls({
                     title={getSwitchTooltip('agy', isCliActive)}
                 >
                     {isCliActive && (
-                        <span className="absolute -top-1 -right-0.5 flex h-2.5 w-2.5 z-10 pointer-events-none">
+                        <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 z-10 pointer-events-none">
                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-80" style={{ backgroundColor: 'var(--color-accent)' }}></span>
-                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 ring-2 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                         </span>
                     )}
                     {isSwitching && switchingTarget === 'agy' ? (
@@ -297,7 +297,7 @@ export function AccountActionControls({
             </div>
 
             {/* Quick Actions Group */}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center shrink-0 gap-1">
                 {/* Always-visible Isolated IDE Slot Button */}
                 <IsolatedIdeButton
                     account={account}
@@ -311,7 +311,7 @@ export function AccountActionControls({
                 <button
                     type="button"
                     className={cn(
-                        "p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-transparent hover:border-emerald-200 dark:hover:border-emerald-800/50 transition-all",
+                        "p-1 shrink-0 rounded-lg text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-transparent hover:border-emerald-200 dark:hover:border-emerald-800/50 transition-all",
                         isRefreshing && "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50"
                     )}
                     onClick={onRefresh}
@@ -324,7 +324,7 @@ export function AccountActionControls({
                 {/* Quota Details Modal Button */}
                 <button
                     type="button"
-                    className="p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 border border-transparent hover:border-cyan-200 dark:hover:border-cyan-800/50 transition-all"
+                    className="p-1 shrink-0 rounded-lg text-slate-500 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 border border-transparent hover:border-cyan-200 dark:hover:border-cyan-800/50 transition-all"
                     onClick={onViewDetails}
                     title={t('common.details')}
                 >
@@ -336,7 +336,7 @@ export function AccountActionControls({
                     ref={menuButtonRef}
                     type="button"
                     className={cn(
-                        "p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all",
+                        "p-1 shrink-0 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all",
                         isMenuOpen && "bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100"
                     )}
                     onClick={handleToggleMenu}
@@ -399,7 +399,7 @@ export function AccountActionControls({
                             }
                         }}
                     >
-                        <FolderGit2 className="w-4 h-4" style={{ color: 'var(--color-accent)' }} />
+                        <AppWindow className="w-4 h-4" style={{ color: 'var(--color-accent)' }} />
                         <span>{t('accounts.open_project_isolated', 'Open Project in Isolated IDE')}</span>
                     </button>
 

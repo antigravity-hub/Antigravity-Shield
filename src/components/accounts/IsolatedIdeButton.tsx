@@ -5,7 +5,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { FolderGit2, FolderPlus, ArrowRightLeft, X } from 'lucide-react';
+import { AppWindow, FolderPlus, ArrowRightLeft, X } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Account } from '../../types/account';
 import { cn } from '../../utils/cn';
@@ -102,7 +102,7 @@ export function IsolatedIdeButton({
                         : t('accounts.open_project_isolated', 'Open Project in Isolated IDE')
                 }
                 className={cn(
-                    'relative inline-flex items-center gap-1 rounded-lg border transition-all cursor-pointer',
+                    'relative inline-flex items-center gap-1 shrink-0 rounded-lg border transition-all cursor-pointer',
                     isCard ? 'px-2 py-1 text-[11px] font-semibold' : 'p-1',
                     disabled && 'opacity-50 cursor-not-allowed'
                 )}
@@ -113,7 +113,7 @@ export function IsolatedIdeButton({
                     boxShadow: hasOwned ? '0 0 10px var(--color-accent-glow)' : undefined,
                 }}
             >
-                <FolderGit2 className="w-3.5 h-3.5 shrink-0" />
+                <AppWindow className="w-3.5 h-3.5 shrink-0" />
                 {isCard && (
                     <span>{hasOwned ? shortSlotTag : t('accounts.isolated_short', 'Isolated')}</span>
                 )}

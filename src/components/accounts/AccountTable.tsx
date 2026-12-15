@@ -449,7 +449,7 @@ function AccountRowContent({
 
     const renderEmailCell = () => (
         <td key="email" className={cn(
-            "px-2 py-1 align-middle min-w-[160px] max-w-[260px]",
+            "px-2 py-1 align-middle min-w-[180px]",
             isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
         )}>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -690,7 +690,7 @@ function AccountRowContent({
 
         return (
             <td key="models" className={cn(
-                "px-2 py-1 align-middle min-w-[260px]",
+                "px-2 py-1 align-middle w-[380px] min-w-[260px] max-w-[400px]",
                 isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
             )}>
                 {isTos ? (
@@ -865,7 +865,7 @@ function AccountRowContent({
                 </div>
             ) : (
                 <div className={cn(
-                    "grid gap-x-2 gap-y-1 py-0",
+                    "grid gap-x-2 gap-y-1 py-0 max-w-[390px]",
                     displayModels.length === 1 ? "grid-cols-1" : "grid-cols-2"
                 )}>
                     {displayModels.map((model) => {
@@ -1013,7 +1013,7 @@ function AccountRowContent({
 
             {/* 操作列 */}
             <td className={cn(
-                "px-1 py-1 text-center align-middle w-[165px] min-w-[160px] transition-colors",
+                "px-1.5 py-1 text-center align-middle w-[210px] min-w-[205px] whitespace-nowrap transition-colors",
                 isAnyActive
                     ? "bg-[#ecfdf5] dark:bg-[#07251e]"
                     : isExhausted
@@ -1180,7 +1180,7 @@ function AccountTable({
                 <th
                     key="email"
                     {...commonHeaderProps}
-                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[160px] max-w-[260px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
+                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[180px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
                     <div className="flex items-center gap-1">
                         <GripVertical className="w-3 h-3 text-gray-400 opacity-60" />
@@ -1194,7 +1194,7 @@ function AccountTable({
                 <th
                     key="models"
                     {...commonHeaderProps}
-                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[260px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
+                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-[380px] min-w-[260px] max-w-[400px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
                     <div className="flex items-center gap-1">
                         <GripVertical className="w-3 h-3 text-gray-400 opacity-60" />
@@ -1296,7 +1296,7 @@ function AccountTable({
                                 />
                             </th>
                             {columnOrder.map((colId) => renderColumnHeader(colId))}
-                            <th className="px-2 py-1 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider whitespace-nowrap w-[165px] min-w-[160px] bg-gray-50 dark:bg-base-200 text-center">{t('accounts.table.actions')}</th>
+                            <th className="px-2 py-1 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider whitespace-nowrap w-[210px] min-w-[205px] bg-gray-50 dark:bg-base-200 text-center">{t('accounts.table.actions')}</th>
                         </tr>
                     </thead>
                     <SortableContext items={accountIds} strategy={verticalListSortingStrategy}>

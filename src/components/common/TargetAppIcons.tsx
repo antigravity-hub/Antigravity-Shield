@@ -3,6 +3,7 @@
  * Repository: https://github.com/antigravity-hub/Antigravity-Shield
  */
 import { useTranslation } from 'react-i18next';
+import { cn } from '../../utils/cn';
 import platformLogo from '../../assets/icons/antigravity-agentic.png';
 import ideLogo from '../../assets/icons/antigravity-ide.png';
 import cliLogo from '../../assets/icons/antigravity-cli.png';
@@ -23,7 +24,7 @@ export function AntigravityPlatformIcon({ className = "w-4 h-4", size }: IconPro
         <img
             src={platformLogo}
             alt={t('accounts.target.platform', 'Antigravity Platform')}
-            className={className}
+            className={cn('shrink-0 select-none', className)}
             style={{ objectFit: 'contain', ...sizeStyle }}
             draggable={false}
         />
@@ -43,7 +44,7 @@ export function AntigravityIdeIcon({ className = "w-4 h-4", size }: IconProps) {
         <img
             src={ideLogo}
             alt={t('accounts.target.ide', 'Antigravity IDE')}
-            className={className}
+            className={cn('shrink-0 select-none', className)}
             style={{ objectFit: 'contain', ...sizeStyle }}
             draggable={false}
         />
@@ -61,7 +62,7 @@ export function AntigravityCliIcon({ className = "w-4 h-4", size }: IconProps) {
         <img
             src={cliLogo}
             alt={t('accounts.target.cli', 'Antigravity CLI')}
-            className={className}
+            className={cn('shrink-0 select-none', className)}
             style={{ objectFit: 'contain', ...sizeStyle }}
             draggable={false}
         />
