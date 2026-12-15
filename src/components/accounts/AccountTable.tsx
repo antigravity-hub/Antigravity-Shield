@@ -383,6 +383,11 @@ function AccountRowContent({
         config?.pinned_quota_models?.models || Object.keys(MODEL_CONFIG),
     );
 
+    const isTrialAccount = Boolean(
+        account.quota?.subscription_tier?.toLowerCase().includes('pro') &&
+        account.quota?.subscription_tier?.toLowerCase().includes('trial')
+    );
+
     // Filter models based on show_all flag
     const uniqueLabels = new Set<string>();
     const displayModels = sortModels(
@@ -418,6 +423,9 @@ function AccountRowContent({
                 };
             }).filter((item): item is { id: string; label: string; protectedKey: string; data: ModelQuota | undefined } => item !== null)
     ).filter(m => {
+            if (isTrialAccount && !showAllQuotas) {
+                return m.id.includes('hydrogen') || m.label.toLowerCase().includes('hydrogen');
+            }
             const isHiddenThinking = m.id.includes('thinking') && (
                 showAllQuotas || (account.quota?.models || []).some(other =>
                     !other.name.toLowerCase().includes('thinking') &&

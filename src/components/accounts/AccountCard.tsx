@@ -149,8 +149,18 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
             }
         }
 
+        const isTrialAccount = Boolean(
+            account.quota?.subscription_tier?.toLowerCase().includes('pro') &&
+            account.quota?.subscription_tier?.toLowerCase().includes('trial')
+        );
+
         // Apply sorting and filter out legacy models
-        return sortModels(models).filter(m => m.id !== 'claude-sonnet-4-6-thinking' && m.id !== 'claude-sonnet-4-5-thinking' && m.id !== 'claude-opus-4-5-thinking');
+        return sortModels(models).filter(m => {
+            if (isTrialAccount && !showAllQuotas) {
+                return m.id.toLowerCase().includes('hydrogen') || m.label.toLowerCase().includes('hydrogen');
+            }
+            return m.id !== 'claude-sonnet-4-6-thinking' && m.id !== 'claude-sonnet-4-5-thinking' && m.id !== 'claude-opus-4-5-thinking';
+        });
     }, [config, account, showAllQuotas]);
 
     // Parse weekly quota items (in weekly view mode)
