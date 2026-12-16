@@ -373,6 +373,7 @@ pub fn get_auth_url_with_client(
         "https://www.googleapis.com/auth/userinfo.profile",
         "https://www.googleapis.com/auth/cclog",
         "https://www.googleapis.com/auth/experimentsandconfigs",
+        "https://www.googleapis.com/auth/aicode",
     ]
     .join(" ");
 
@@ -775,6 +776,58 @@ pub async fn ensure_fresh_token(
         response.id_token.or(current_token.id_token.clone()), // Use new id_token or keep old one
     )
     .with_oauth_client_key(oauth_client_key))
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleTokenInfo {
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+/// Verify via Google tokeninfo whether the access token includes the required `aicode` scope.
+/// Fails open (`Ok(true)`) on network/proxy errors so transient issues never block IDE launch.
+pub async fn token_has_aicode_scope(access_token: &str) -> Result<bool, String> {
+    let client = if let Some(pool) = crate::proxy::proxy_pool::get_global_proxy_pool() {
+        pool.get_effective_standard_client(None, 6).await
+    } else {
+        crate::utils::http::get_long_standard_client()
+    };
+
+    let url = format!(
+        "https://oauth2.googleapis.com/tokeninfo?access_token={}",
+        urlencoding::encode(access_token)
+    );
+
+    let Ok(resp) = client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+    else {
+        return Ok(true);
+    };
+
+    if resp.status() == reqwest::StatusCode::BAD_REQUEST
+        || resp.status() == reqwest::StatusCode::UNAUTHORIZED
+    {
+        return Ok(false);
+    }
+
+    if !resp.status().is_success() {
+        return Ok(true);
+    }
+
+    let Ok(info) = resp.json::<GoogleTokenInfo>().await else {
+        return Ok(true);
+    };
+
+    if let Some(scope_str) = info.scope {
+        return Ok(scope_str
+            .split_whitespace()
+            .any(|s| s == "https://www.googleapis.com/auth/aicode"));
+    }
+
+    Ok(true)
 }
 
 #[cfg(test)]

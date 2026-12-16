@@ -2051,6 +2051,13 @@ pub async fn launch_isolated_ide_slot(
         crate::modules::account::save_account(&account)?;
     }
 
+    if let Ok(false) = crate::modules::oauth::token_has_aicode_scope(&account.token.access_token).await {
+        return Err(format!(
+            "NEEDS_REAUTH_SCOPE:{}:{}:OAuth token lacks required aicode scope",
+            account.id, account.email
+        ));
+    }
+
     // Choose slot: explicit or first free slot in slot_1..slot_4
     let chosen_slot = match slot_id.filter(|s| matches!(s.as_str(), "slot_1" | "slot_2" | "slot_3" | "slot_4")) {
         Some(s) => s,
@@ -2142,6 +2149,13 @@ pub async fn switch_ide_slot_account(slot_id: String, account_id: String) -> Res
     if fresh_token.access_token != account.token.access_token {
         account.token = fresh_token;
         crate::modules::account::save_account(&account)?;
+    }
+
+    if let Ok(false) = crate::modules::oauth::token_has_aicode_scope(&account.token.access_token).await {
+        return Err(format!(
+            "NEEDS_REAUTH_SCOPE:{}:{}:OAuth token lacks required aicode scope",
+            account.id, account.email
+        ));
     }
 
     let (_slot_dir, _bin_base, _app_data, keyring_service) =

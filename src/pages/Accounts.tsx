@@ -41,6 +41,7 @@ import { useAccountStore } from "../stores/useAccountStore";
 import { useConfigStore } from "../stores/useConfigStore";
 import { useIdeSlotsStore } from "../stores/useIdeSlotsStore";
 import { ActiveIsolatedSlotsBar } from "../components/accounts/ActiveIsolatedSlotsBar";
+import { ReauthAccountModal } from "../components/accounts/ReauthAccountModal";
 import { Account } from "../types/account";
 import { cn } from "../utils/cn";
 import { isTauri } from "../utils/env";
@@ -1541,6 +1542,8 @@ function Accounts() {
           </div>
         </div>
       </div>
+
+      <ReauthAccountModal />
 
       <ActiveIsolatedSlotsBar
         accounts={accounts}

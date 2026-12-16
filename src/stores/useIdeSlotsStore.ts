@@ -41,12 +41,38 @@ interface ProjectActivitySummary {
     projects: ProjectConversationItem[];
 }
 
+export interface ReauthPromptState {
+    accountId: string;
+    email: string;
+    projectPath?: string;
+    slotId?: string | null;
+    reason: string;
+}
+
+function parseReauthError(
+    err: unknown,
+    projectPath?: string,
+    slotId?: string | null
+): ReauthPromptState | null {
+    const raw = String(err);
+    const idx = raw.indexOf('NEEDS_REAUTH_SCOPE:');
+    if (idx === -1) return null;
+    const parts = raw.slice(idx + 'NEEDS_REAUTH_SCOPE:'.length).split(':');
+    const accountId = parts[0] || '';
+    const email = parts[1] || '';
+    const reason = parts.slice(2).join(':') || 'OAuth token requires re-authentication';
+    if (!email) return null;
+    return { accountId, email, projectPath, slotId, reason };
+}
+
 interface IdeSlotsState {
     slots: IdeSlotInfo[];
     projects: ProjectConversationItem[];
     loadingSlots: boolean;
     loadingProjects: boolean;
     lastProjectsFetch: number;
+    reauthRequired: ReauthPromptState | null;
+    clearReauthRequired: () => void;
     fetchSlots: () => Promise<IdeSlotInfo[]>;
     fetchProjects: (hours?: number | null, force?: boolean) => Promise<ProjectConversationItem[]>;
     launchSlot: (accountId: string, projectPath: string, slotId?: string | null) => Promise<IdeSlotInfo | null>;
@@ -65,6 +91,8 @@ export const useIdeSlotsStore = create<IdeSlotsState>((set, get) => ({
     loadingSlots: false,
     loadingProjects: false,
     lastProjectsFetch: 0,
+    reauthRequired: null,
+    clearReauthRequired: () => set({ reauthRequired: null }),
 
     fetchSlots: async () => {
         set({ loadingSlots: true });
@@ -119,6 +147,11 @@ export const useIdeSlotsStore = create<IdeSlotsState>((set, get) => ({
             showToast(`Launched ${info.slot_id} (${info.email})`, 'success');
             return info;
         } catch (err) {
+            const reauth = parseReauthError(err, projectPath, slotId);
+            if (reauth) {
+                set({ reauthRequired: reauth });
+                return null;
+            }
             showToast(String(err), 'error');
             return null;
         }
@@ -137,6 +170,11 @@ export const useIdeSlotsStore = create<IdeSlotsState>((set, get) => ({
             );
             return info;
         } catch (err) {
+            const reauth = parseReauthError(err, undefined, slotId);
+            if (reauth) {
+                set({ reauthRequired: reauth });
+                return null;
+            }
             showToast(String(err), 'error');
             return null;
         }
