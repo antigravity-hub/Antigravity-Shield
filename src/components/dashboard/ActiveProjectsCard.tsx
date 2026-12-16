@@ -8,6 +8,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { FolderGit2, MessageSquare, Clock, RefreshCw, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAccountStore } from '../../stores/useAccountStore';
+import { useIdeSlotsStore } from '../../stores/useIdeSlotsStore';
+import { selectBestAccountForSlot } from '../../utils/bestAccount';
 import { showToast } from '../common/ToastContainer';
 
 interface ProjectAccountTouch {
@@ -215,24 +217,23 @@ export default function ActiveProjectsCard() {
                                 <button
                                     type="button"
                                     onClick={async () => {
-                                        const preferredEmail = proj.accounts[0]?.email;
-                                        const matchedAcc =
-                                            (preferredEmail && accounts.find((a) => a.email.toLowerCase() === preferredEmail.toLowerCase() && !a.disabled)) ||
-                                            accounts.find((a) => a.id === activeTargetAccounts?.ide && !a.disabled) ||
-                                            (currentAccount && !currentAccount.disabled ? currentAccount : undefined) ||
-                                            accounts.find((a) => !a.disabled && !a.validation_blocked);
+                                        const matchedAcc = selectBestAccountForSlot(accounts, {
+                                            preferredEmail: proj.accounts[0]?.email,
+                                            activeIdeAccountId: activeTargetAccounts?.ide,
+                                            currentAccount,
+                                        });
 
                                         if (!matchedAcc) {
                                             showToast(t('accounts.no_usable_account', 'No active account available'), 'error');
                                             return;
                                         }
                                         try {
-                                            const slotInfo = await invoke<{ slot_id: string }>('launch_isolated_ide_slot', {
-                                                accountId: matchedAcc.id,
-                                                slotId: null,
-                                                projectPath: proj.workspace_path,
-                                            });
-                                            showToast(`Opened ${proj.project_name} in ${slotInfo.slot_id} (${matchedAcc.email})`, 'success');
+                                            const slotInfo = await useIdeSlotsStore
+                                                .getState()
+                                                .launchSlot(matchedAcc.id, proj.workspace_path, null);
+                                            if (slotInfo) {
+                                                showToast(`Opened ${proj.project_name} in ${slotInfo.slot_id} (${matchedAcc.email})`, 'success');
+                                            }
                                         } catch (err) {
                                             showToast(String(err), 'error');
                                         }

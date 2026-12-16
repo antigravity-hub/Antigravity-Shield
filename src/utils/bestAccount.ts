@@ -252,3 +252,61 @@ export function getAccountEffectiveScores(a: Account): { geminiScore: number; cl
     return { geminiScore: fiveHourScore, claudeScore };
 }
 
+/**
+ * Returns true if an account is healthy and eligible for IDE/slot switching.
+ */
+export function isAccountSelectable(account: Account): boolean {
+    return (
+        !account.disabled &&
+        !account.proxy_disabled &&
+        !account.validation_blocked &&
+        !account.quota?.is_forbidden
+    );
+}
+
+/**
+ * Selects the best healthy account for launching an isolated IDE slot.
+ * Prefers the project's last healthy account (if it has quota), then the top-ranked fleet account.
+ */
+export function selectBestAccountForSlot(
+    accounts: Account[],
+    options?: {
+        preferredEmail?: string;
+        activeIdeAccountId?: string | null;
+        currentAccount?: Account | null;
+    }
+): Account | null {
+    const selectable = accounts.filter(isAccountSelectable);
+    if (selectable.length === 0) return null;
+
+    if (options?.preferredEmail) {
+        const preferred = selectable.find(
+            (a) => a.email.toLowerCase() === options.preferredEmail!.toLowerCase()
+        );
+        if (preferred) {
+            const { geminiScore, claudeScore } = getAccountEffectiveScores(preferred);
+            if (!preferred.quota || geminiScore > 0 || claudeScore > 0) {
+                return preferred;
+            }
+        }
+    }
+
+    const recommended = getRecommendedBestAccount(selectable, undefined, {
+        category: 'both',
+        minQuotaThreshold: 1,
+    });
+    if (recommended.account) return recommended.account;
+
+    if (options?.activeIdeAccountId) {
+        const ideAcc = selectable.find((a) => a.id === options.activeIdeAccountId);
+        if (ideAcc) return ideAcc;
+    }
+
+    if (options?.currentAccount && isAccountSelectable(options.currentAccount)) {
+        return options.currentAccount;
+    }
+
+    return selectable[0];
+}
+
+
