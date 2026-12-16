@@ -275,6 +275,34 @@ pub async fn fetch_account_quota(
 
     crate::modules::tray::update_tray_menus(&app);
 
+    // 4.5. If account had an error/validation block, run authoritative inference probe on Refresh
+    // so verified/recovered accounts unlock immediately without requiring a separate Re-check click.
+    if account.validation_blocked
+        || account.proxy_disabled
+        || account.quota.as_ref().map_or(false, |q| q.is_forbidden)
+    {
+        if let Ok(mut fresh) = modules::load_account(&account_id) {
+            let stage1_just_blocked = fresh.validation_blocked
+                && fresh
+                    .validation_blocked_until
+                    .map(|u| u >= chrono::Utc::now().timestamp() + 7 * 86400 - 15)
+                    .unwrap_or(false);
+            if !stage1_just_blocked {
+                let probe = modules::account::inference_probe(&mut fresh).await;
+                if matches!(probe.status.as_str(), "ok" | "quota_exhausted") {
+                    clear_account_block_flags(&account_id, &proxy_state).await;
+                } else if probe.status == "validation_required" {
+                    let _ = modules::account::set_account_validation_blocked(
+                        &account_id,
+                        true,
+                        Some(&probe.message),
+                        probe.url.as_deref(),
+                    );
+                }
+            }
+        }
+    }
+
     // 5. 同步到运行中的反代service（如果已启动）
     let instance_lock = proxy_state.instance.read().await;
     if let Some(instance) = instance_lock.as_ref() {
@@ -1313,6 +1341,42 @@ pub struct RecheckResult {
     pub probe: InferenceProbeResult,
     /// High-level verdict: "healthy" | "tos_violation" | "validation_required" | "region_restricted" | "quota_stage1_failed" | "unknown_error"
     pub verdict: String,
+}
+
+/// Clears transient/resolved block flags (proxy_disabled, validation_blocked, is_forbidden)
+/// across both account detail file, accounts.json index, and in-memory TokenManager.
+async fn clear_account_block_flags(
+    account_id: &str,
+    proxy_state: &tauri::State<'_, crate::commands::proxy::ProxyServiceState>,
+) {
+    if let Ok(mut acc) = modules::load_account(account_id) {
+        let mut changed = false;
+        let had_validation_block = acc.validation_blocked;
+        if acc.proxy_disabled {
+            acc.proxy_disabled = false;
+            acc.proxy_disabled_reason = None;
+            acc.proxy_disabled_at = None;
+            changed = true;
+        }
+        if let Some(ref mut q) = acc.quota {
+            if q.is_forbidden {
+                q.is_forbidden = false;
+                q.forbidden_reason = None;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = modules::account::save_account(&acc);
+        }
+        if had_validation_block {
+            let _ = modules::account::set_account_validation_blocked(account_id, false, None, None);
+        } else if changed {
+            let instance_lock = proxy_state.instance.read().await;
+            if let Some(instance) = instance_lock.as_ref() {
+                let _ = instance.token_manager.reload_account(account_id).await;
+            }
+        }
+    }
 }
 
 #[tauri::command]
