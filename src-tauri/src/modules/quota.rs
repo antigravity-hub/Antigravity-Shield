@@ -451,31 +451,7 @@ pub async fn fetch_quota_with_cache(
 
                             // Check for Google account verification requirement (VALIDATION_REQUIRED)
                             if text.contains("VALIDATION_REQUIRED") || text.contains("Verify your account to continue") {
-                                let mut extracted_url = None;
-                                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                                    if let Some(details) = parsed.pointer("/error/details").and_then(|d| d.as_array()) {
-                                        for detail in details {
-                                            if let Some(meta) = detail.get("metadata") {
-                                                if let Some(url) = meta.get("validation_url").and_then(|u| u.as_str()) {
-                                                    extracted_url = Some(url.to_string());
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                crate::modules::logger::log_warn(&format!(
-                                    "⚠️ [{}] Account requires Google verification (VALIDATION_REQUIRED). Setting validation_blocked flag.",
-                                    email
-                                ));
-                                if let Some(acc_id) = account_id {
-                                    let _ = crate::modules::account::set_account_validation_blocked(
-                                        acc_id,
-                                        true,
-                                        Some("Verify your account to continue."),
-                                        extracted_url.as_deref(),
-                                    );
-                                }
+                                handle_validation_required_response(email, account_id, &text, "Quota API");
                             }
 
                             crate::modules::logger::log_warn(&format!(
@@ -783,31 +759,7 @@ async fn fetch_quota_summary(
                     if status == rquest::StatusCode::FORBIDDEN {
                         let text = response.text().await.unwrap_or_default();
                         if text.contains("VALIDATION_REQUIRED") || text.contains("Verify your account to continue") {
-                            let mut extracted_url = None;
-                            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                                if let Some(details) = parsed.pointer("/error/details").and_then(|d| d.as_array()) {
-                                    for detail in details {
-                                        if let Some(meta) = detail.get("metadata") {
-                                            if let Some(url) = meta.get("validation_url").and_then(|u| u.as_str()) {
-                                                extracted_url = Some(url.to_string());
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            crate::modules::logger::log_warn(&format!(
-                                "⚠️ [{}] QuotaSummary API detected VALIDATION_REQUIRED. Marking account as validation_blocked.",
-                                email
-                            ));
-                            if let Some(acc_id) = account_id {
-                                let _ = crate::modules::account::set_account_validation_blocked(
-                                    acc_id,
-                                    true,
-                                    Some("Verify your account to continue."),
-                                    extracted_url.as_deref(),
-                                );
-                            }
+                            handle_validation_required_response(email, account_id, &text, "QuotaSummary API");
                         } else {
                             crate::modules::logger::log_warn(&format!(
                                 "QuotaSummary API {} returned 403 Forbidden for {}. Recording transient warning; best-effort summary unavailable.",
@@ -873,6 +825,30 @@ async fn fetch_quota_summary(
     }
 
     None
+}
+
+/// Shared handler for 403 VALIDATION_REQUIRED responses from Quota / QuotaSummary APIs.
+fn handle_validation_required_response(email: &str, account_id: Option<&str>, text: &str, source: &str) {
+    let extracted_url = crate::proxy::token_manager::extract_validation_url(text);
+    let reason_msg = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()).map(|s| s.to_string()))
+        .unwrap_or_else(|| "Verify your account to continue.".to_string());
+
+    crate::modules::logger::log_warn(&format!(
+        "⚠️ [{}] {} detected VALIDATION_REQUIRED (url_found={}). Marking account as validation_blocked.",
+        email,
+        source,
+        extracted_url.is_some()
+    ));
+    if let Some(acc_id) = account_id {
+        let _ = crate::modules::account::set_account_validation_blocked(
+            acc_id,
+            true,
+            Some(&reason_msg),
+            extracted_url.as_deref(),
+        );
+    }
 }
 
 /// Internal fetch quota logic

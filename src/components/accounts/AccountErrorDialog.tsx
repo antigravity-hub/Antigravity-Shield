@@ -12,6 +12,7 @@ import { Account } from '../../types/account';
 import { formatDate } from '../../utils/format';
 import { copyToClipboard } from '../../utils/clipboard';
 import { openVerificationGuide, openExternalUrl, extractAccountValidationUrl } from '../../utils/guideOpener';
+import { classifyAccountError } from '../../utils/errorClassifier';
 import { useTranslation, Trans } from 'react-i18next';
 import ModalDialog from '../common/ModalDialog';
 import { useState } from 'react';
@@ -36,98 +37,33 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
     const isProxyDisabled = account.proxy_disabled;
     const isValidationBlocked = account.validation_blocked;
 
-    const rawReason = account.validation_blocked_reason || account.disabled_reason || account.quota?.forbidden_reason || account.proxy_disabled_reason || '';
+    const classified = classifyAccountError(account);
+    const rawReason = classified.rawReason;
+    const message = classified.message;
+    const actionUrl = classified.actionUrl;
+    const actionLabel = actionUrl
+        ? (classified.isAppeal ? t('accounts.submit_appeal_btn', 'Submit Appeal') : t('accounts.verify_in_browser_btn', 'Verify in Browser'))
+        : null;
 
-    // Deep parsing of error message
-    const extractErrorMessage = (raw: string) => {
-        const trimmed = raw.trim();
-        if (!trimmed) return raw;
-        try {
-            const parsed = JSON.parse(trimmed);
-            let innerParsed = null;
-            if (typeof parsed?.error === 'string') {
-                try {
-                    innerParsed = JSON.parse(parsed.error);
-                } catch (_) { }
-            }
-            // Extract message by priority
-            const msg = innerParsed?.error?.message
-                || parsed?.error?.message
-                || (Array.isArray(parsed?.error?.details) ? parsed.error.details[0]?.message : null)
-                || parsed?.message
-                || raw;
-            return String(msg);
-        } catch (_) {
-            // Skip handling
+    const isRegionRestricted = classified.category === 'region_restricted';
+    const isSubscriptionRequired = classified.category === 'subscription_required';
+    const isTokenRevoked = classified.category === 'token_revoked';
+    const isViolation = classified.category === 'tos_violation';
+    const isVerificationNeeded = classified.category === 'validation_required';
+    const verificationKind = classified.verificationKind;
+
+    const verificationBadgeLabel = (() => {
+        switch (verificationKind) {
+            case 'video_selfie':
+                return t('accounts.verify_type_video_selfie', 'Video / Selfie or QR Device Verification');
+            case 'phone_sms':
+                return t('accounts.verify_type_phone_sms', 'Phone / SMS Verification');
+            case 'captcha_challenge':
+                return t('accounts.verify_type_captcha', 'Security / Captcha Challenge');
+            default:
+                return t('accounts.verification_guide.card_badge', 'Proven Solution');
         }
-        return raw;
-    };
-
-    const extractActionInfo = (_raw: string): { url: string | null, label: string | null } => {
-        if (directUrl) {
-            const isAppeal = directUrl.includes('forms.gle') || directUrl.toLowerCase().includes('appeal');
-            return {
-                url: directUrl,
-                label: isAppeal ? t('accounts.submit_appeal_btn', 'Submit Appeal') : t('accounts.verify_in_browser_btn', 'Verify in Browser')
-            };
-        }
-        return { url: null, label: null };
-    };
-
-    const message = extractErrorMessage(rawReason);
-    const { url: rawExtractedUrl, label: actionLabel } = extractActionInfo(rawReason);
-    const actionUrl = directUrl || rawExtractedUrl;
-
-    const lowerReason = rawReason.toLowerCase();
-
-    // 1. Region / Location Geofence (400 / FAILED_PRECONDITION / location not supported)
-    const isRegionRestricted = lowerReason.includes('user location is not supported') ||
-        lowerReason.includes('location is not supported') ||
-        lowerReason.includes('geofenced') ||
-        lowerReason.includes('region restricted') ||
-        lowerReason.includes('country is not supported') ||
-        (lowerReason.includes('failed_precondition') && (lowerReason.includes('location') || lowerReason.includes('region')));
-
-    // 2. Subscription / License Required (403 #3501)
-    const isSubscriptionRequired = !isRegionRestricted && (
-        lowerReason.includes('subscription_required') ||
-        lowerReason.includes('subscription required') ||
-        lowerReason.includes('#3501') ||
-        lowerReason.includes('3501') ||
-        lowerReason.includes('valid license') ||
-        lowerReason.includes('request a license') ||
-        lowerReason.includes('google one ai premium')
-    );
-
-    // 3. OAuth Token Revoked / Expired (401 invalid_grant)
-    const isTokenRevoked = !isRegionRestricted && !isSubscriptionRequired && (
-        lowerReason.includes('invalid_grant') ||
-        lowerReason.includes('token has been expired or revoked') ||
-        lowerReason.includes('token revoked') ||
-        lowerReason.includes('token expired') ||
-        lowerReason.includes('invalid_token') ||
-        lowerReason.includes('oauth_reauth_required')
-    );
-
-    // 4. Terms of Service Violation / Account Disabled
-    const isViolation = !isRegionRestricted && !isSubscriptionRequired && !isTokenRevoked && (
-        lowerReason.includes('terms of service') ||
-        lowerReason.includes('tos_violation') ||
-        lowerReason.includes('consumer_suspended') ||
-        lowerReason.includes('account_disabled') ||
-        lowerReason.includes('violation') ||
-        (Boolean(directUrl) && (directUrl!.includes('forms.gle') || directUrl!.toLowerCase().includes('appeal')))
-    );
-
-    // 5. Human Identity Verification Challenge
-    const isVerificationNeeded = !isRegionRestricted && !isSubscriptionRequired && !isTokenRevoked && !isViolation && (
-        isValidationBlocked ||
-        lowerReason.includes('verify your account') ||
-        lowerReason.includes('further action') ||
-        lowerReason.includes('validation required') ||
-        lowerReason.includes('validation_required') ||
-        Boolean(actionUrl)
-    );
+    })();
 
     // Clipboard copy handler
     const handleCopyUrl = (url: string) => {
@@ -443,7 +379,7 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
                                             {t('accounts.verification_method_1_title', 'Method 1 (Fastest & Recommended): Verify in Browser or Scan with Another Phone')}
                                         </div>
                                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-200 dark:bg-blue-800 text-blue-800 dark:text-blue-200 ring-1 ring-blue-300 dark:ring-blue-700">
-                                            {t('accounts.verification_guide.card_badge', 'Proven Solution')}
+                                            {verificationBadgeLabel}
                                         </span>
                                     </div>
                                     <p className="text-[11px] leading-relaxed text-blue-700 dark:text-blue-300">

@@ -1331,6 +1331,7 @@ pub async fn recheck_account(
     // Probe-First State invariant: quota HTTP 200 must NOT clear validation or ban locks;
     // only an authoritative Stage 2 inference probe (ok / quota_exhausted) may clear them.
 
+    let recheck_started_at = chrono::Utc::now().timestamp();
     let quota_ok = match modules::account::fetch_quota_with_retry(&mut account).await {
         Ok(quota) => {
             let _ = modules::update_account_quota(&account_id, quota.clone());
@@ -1365,7 +1366,32 @@ pub async fn recheck_account(
     if let Ok(fresh) = modules::load_account(&account_id) {
         account = fresh;
     }
-    let probe = modules::account::inference_probe(&mut account).await;
+    let stage1_validation_triggered = account.validation_blocked
+        && account
+            .validation_blocked_until
+            .map(|until| until >= recheck_started_at + 7 * 86400 - 5)
+            .unwrap_or(false);
+
+    let mut probe = modules::account::inference_probe(&mut account).await;
+
+    // If Stage 1 (QuotaSummary) JUST detected VALIDATION_REQUIRED in this recheck,
+    // do not let an inference 200 falsely clear validation_blocked or close the QR modal.
+    if stage1_validation_triggered && matches!(probe.status.as_str(), "ok" | "quota_exhausted") {
+        modules::logger::log_warn(&format!(
+            "[Recheck] {} inference probe returned {}, but Stage 1 QuotaSummary still requires validation. Keeping validation_blocked.",
+            account.email, probe.status
+        ));
+        probe = InferenceProbeResult {
+            healthy: false,
+            status: "validation_required".to_string(),
+            message: account
+                .validation_blocked_reason
+                .clone()
+                .unwrap_or_else(|| "Verify your account to continue.".to_string()),
+            http_status: probe.http_status,
+            url: account.validation_url.clone(),
+        };
+    }
 
     // --- Apply state changes based on probe result ---
     match probe.status.as_str() {
