@@ -18,6 +18,7 @@ interface AccountState {
     loading: boolean;
     error: string | null;
     lastSyncedAt: number | null;
+    refreshCooldowns: Record<string, number>;
 
     // Actions
     fetchAccounts: () => Promise<void>;
@@ -62,6 +63,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     loading: false,
     error: null,
     lastSyncedAt: null,
+    refreshCooldowns: {},
 
     isTargetActiveForAccount: (accountId: string, target: 'platform' | 'ide' | 'agy') => {
         const targetMap = get().activeTargetAccounts;
@@ -241,19 +243,53 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     },
 
     refreshQuota: async (accountId: string) => {
+        const currentAcc = get().accounts.find((a) => a.id === accountId);
+        const now = Date.now();
+        const existingUntil = get().refreshCooldowns[accountId] || 0;
+        if (existingUntil > now) {
+            const rem = Math.ceil((existingUntil - now) / 1000);
+            throw new Error(`REFRESH_COOLDOWN:${rem}s`);
+        }
+
+        const isErroredOrDisabled = Boolean(
+            currentAcc?.validation_blocked ||
+            currentAcc?.proxy_disabled ||
+            currentAcc?.disabled ||
+            currentAcc?.quota?.is_forbidden
+        );
+        const cooldownMs = isErroredOrDisabled ? 120_000 : 30_000;
+
         try {
             const freshQuota = await accountService.fetchAccountQuota(accountId);
-            set(state => ({
-                accounts: state.accounts.map(acc =>
+            set((state) => ({
+                accounts: state.accounts.map((acc) =>
                     acc.id === accountId ? { ...acc, quota: freshQuota } : acc
                 ),
-                currentAccount: state.currentAccount?.id === accountId
-                    ? { ...state.currentAccount, quota: freshQuota }
-                    : state.currentAccount,
-                lastSyncedAt: Date.now()
+                currentAccount:
+                    state.currentAccount?.id === accountId
+                        ? { ...state.currentAccount, quota: freshQuota }
+                        : state.currentAccount,
+                lastSyncedAt: Date.now(),
+                refreshCooldowns: {
+                    ...state.refreshCooldowns,
+                    [accountId]: Date.now() + cooldownMs,
+                },
             }));
+            // Sync full account state (validation_blocked, validation_url / QR link, proxy_disabled)
+            await get().fetchAccounts();
         } catch (error) {
-            set({ error: String(error) });
+            const msg = String(error);
+            const match = msg.match(/REFRESH_COOLDOWN:(\d+)s/);
+            if (match) {
+                const remSecs = Number(match[1]);
+                set((state) => ({
+                    refreshCooldowns: {
+                        ...state.refreshCooldowns,
+                        [accountId]: Date.now() + remSecs * 1000,
+                    },
+                }));
+            }
+            set({ error: msg });
             throw error;
         }
     },
@@ -456,6 +492,15 @@ export const useAccountStore = create<AccountState>((set, get) => ({
         try {
             await accountService.toggleProxyStatus(accountId, enable, reason);
             await get().fetchAccounts();
+            // When re-enabling a disabled account, automatically refresh quota/health once
+            // so any underlying errors or expired tokens surface immediately.
+            if (enable) {
+                try {
+                    await get().refreshQuota(accountId);
+                } catch (refreshErr) {
+                    console.warn('[AccountStore] Post-enable refresh skipped or failed:', refreshErr);
+                }
+            }
         } catch (error) {
             console.error('[AccountStore] Toggle proxy status failed:', error);
             throw error;

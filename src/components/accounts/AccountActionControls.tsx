@@ -75,6 +75,21 @@ export function AccountActionControls({
 }: AccountActionControlsProps) {
     const { t } = useTranslation();
     const { isTargetActiveForAccount } = useAccountStore();
+    const cooldownUntil = useAccountStore((s) => s.refreshCooldowns[account.id] || 0);
+    const [cooldownSecs, setCooldownSecs] = useState<number>(() =>
+        cooldownUntil > Date.now() ? Math.ceil((cooldownUntil - Date.now()) / 1000) : 0
+    );
+
+    useEffect(() => {
+        const update = () => {
+            const rem = cooldownUntil > Date.now() ? Math.ceil((cooldownUntil - Date.now()) / 1000) : 0;
+            setCooldownSecs(rem);
+        };
+        update();
+        if (cooldownUntil <= Date.now()) return;
+        const timer = window.setInterval(update, 1000);
+        return () => window.clearInterval(timer);
+    }, [cooldownUntil]);
     const getRecentProjectsForAccount = useIdeSlotsStore((s) => s.getRecentProjectsForAccount);
     const hasOwnedIsolatedSlot = useIdeSlotsStore((s) =>
         s.slots.some((slot) => slot.is_running && slot.account_id === account.id)
@@ -312,14 +327,28 @@ export function AccountActionControls({
                 <button
                     type="button"
                     className={cn(
-                        "p-1 shrink-0 rounded-lg text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-transparent hover:border-emerald-200 dark:hover:border-emerald-800/50 transition-all",
-                        isRefreshing && "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50"
+                        "relative p-1 shrink-0 rounded-lg text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-transparent hover:border-emerald-200 dark:hover:border-emerald-800/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed",
+                        isRefreshing && "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50",
+                        cooldownSecs > 0 && "text-amber-600 dark:text-amber-400"
                     )}
                     onClick={onRefresh}
-                    disabled={isRefreshing || isDisabled}
-                    title={isDisabled ? t('accounts.disabled_tooltip') : (isRefreshing ? t('common.refreshing') : t('common.refresh'))}
+                    disabled={isRefreshing || isDisabled || cooldownSecs > 0}
+                    title={
+                        cooldownSecs > 0
+                            ? t('accounts.refresh_cooldown_tooltip', `Safety cooldown: wait ${cooldownSecs}s before refreshing again`)
+                            : isDisabled
+                                ? t('accounts.disabled_tooltip')
+                                : isRefreshing
+                                    ? t('common.refreshing')
+                                    : t('common.refresh')
+                    }
                 >
                     <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin text-emerald-500")} />
+                    {cooldownSecs > 0 && (
+                        <span className="absolute -top-1.5 -right-1.5 px-1 rounded-full bg-amber-500 text-white text-[8px] font-bold leading-tight shadow-sm">
+                            {cooldownSecs}s
+                        </span>
+                    )}
                 </button>
 
                 {/* Quota Details Modal Button */}

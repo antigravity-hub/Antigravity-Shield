@@ -256,6 +256,9 @@ pub async fn internal_refresh_account_quota(
 }
 
 /// Queries quota for a specified account
+static REFRESH_COOLDOWN_MAP: once_cell::sync::Lazy<dashmap::DashMap<String, i64>> =
+    once_cell::sync::Lazy::new(dashmap::DashMap::new);
+
 #[tauri::command]
 pub async fn fetch_account_quota(
     app: tauri::AppHandle,
@@ -263,8 +266,25 @@ pub async fn fetch_account_quota(
     account_id: String,
 ) -> crate::error::AppResult<QuotaData> {
     modules::logger::log_info(&format!("手动Refresh quotarequest: {}", account_id));
-    let mut account =
-        modules::load_account(&account_id).map_err(crate::error::AppError::Account)?;
+    let mut account = modules::load_account(&account_id).map_err(crate::error::AppError::Account)?;
+
+    let has_error_or_disabled = account.validation_blocked
+        || account.proxy_disabled
+        || account.disabled
+        || account.quota.as_ref().map_or(false, |q| q.is_forbidden);
+    let cooldown_secs: i64 = if has_error_or_disabled { 120 } else { 30 };
+    let now_ts = chrono::Utc::now().timestamp();
+    if let Some(last_ts) = REFRESH_COOLDOWN_MAP.get(&account_id) {
+        let elapsed = now_ts - *last_ts;
+        if elapsed < cooldown_secs {
+            let remaining = cooldown_secs - elapsed;
+            return Err(crate::error::AppError::Account(format!(
+                "REFRESH_COOLDOWN:{}s",
+                remaining
+            )));
+        }
+    }
+    REFRESH_COOLDOWN_MAP.insert(account_id.clone(), now_ts);
 
     // Use retry-enabled query (shared logic)
     let mut quota = modules::account::fetch_quota_with_retry(&mut account).await?;
