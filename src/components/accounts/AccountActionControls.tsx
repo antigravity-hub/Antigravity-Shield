@@ -76,10 +76,13 @@ export function AccountActionControls({
     const { t } = useTranslation();
     const { isTargetActiveForAccount } = useAccountStore();
     const getRecentProjectsForAccount = useIdeSlotsStore((s) => s.getRecentProjectsForAccount);
+    const hasOwnedIsolatedSlot = useIdeSlotsStore((s) =>
+        s.slots.some((slot) => slot.is_running && slot.account_id === account.id)
+    );
     const isPlatformActive = isTargetActiveForAccount(account.id, 'platform');
     const isIdeActive = isTargetActiveForAccount(account.id, 'ide');
     const isCliActive = isTargetActiveForAccount(account.id, 'agy');
-    const isAnyActive = isPlatformActive || isIdeActive || isCliActive || isCurrent;
+    const isAnyActive = isPlatformActive || isIdeActive || isCliActive || isCurrent || hasOwnedIsolatedSlot;
     const isSwitchDisabled = isSwitching || isDisabled || isExhausted || Boolean(account.validation_blocked);
 
     const getSwitchTooltip = (target: 'platform' | 'ide' | 'agy', isActive: boolean) => {
@@ -261,7 +264,14 @@ export function AccountActionControls({
                     )}
                 </button>
 
-                {/* Switch Target 3: Antigravity CLI (agy) */}
+                {/* Switch Target 3: Isolated IDE Slot (adjacent to IDE) */}
+                <IsolatedIdeButton
+                    account={account}
+                    disabled={isSwitchDisabled}
+                    layout={layout}
+                />
+
+                {/* Switch Target 4: Antigravity CLI (agy) */}
                 <button
                     type="button"
                     className={cn(
@@ -298,15 +308,6 @@ export function AccountActionControls({
 
             {/* Quick Actions Group */}
             <div className="flex items-center shrink-0 gap-1">
-                {/* Always-visible Isolated IDE Slot Button */}
-                <IsolatedIdeButton
-                    account={account}
-                    disabled={isSwitchDisabled}
-                    layout={layout}
-                />
-
-                <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/70 mx-0.5" />
-
                 {/* Refresh Quota Button */}
                 <button
                     type="button"

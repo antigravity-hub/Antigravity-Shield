@@ -911,6 +911,44 @@ pub fn sync_agy_chat_junctions_for_dir(app_data_subdir: &str) -> Result<bool, St
         }
     }
 
+    // Seed conversation index & state files so Projects / conversation history are populated
+    // without hardlinking SQLite WAL across concurrent processes.
+    if app_data_subdir != "antigravity" {
+        let src_db = plat_dir.join("conversation_summaries.db");
+        let dst_db = ide_dir.join("conversation_summaries.db");
+        if src_db.exists() {
+            let src_len = std::fs::metadata(&src_db).map(|m| m.len()).unwrap_or(0);
+            let dst_len = std::fs::metadata(&dst_db).map(|m| m.len()).unwrap_or(0);
+            let needs_seed = !dst_db.exists() || (dst_len < 4_500_000 && src_len > dst_len + 1_000_000);
+            if needs_seed && std::fs::copy(&src_db, &dst_db).is_ok() {
+                for suffix in ["-wal", "-shm"] {
+                    let src_side = plat_dir.join(format!("conversation_summaries.db{}", suffix));
+                    let dst_side = ide_dir.join(format!("conversation_summaries.db{}", suffix));
+                    if src_side.exists() {
+                        let _ = std::fs::copy(&src_side, &dst_side);
+                    } else if dst_side.exists() {
+                        let _ = std::fs::remove_file(&dst_side);
+                    }
+                }
+                changed = true;
+            }
+        }
+
+        for state_file in ["agyhub_summaries_proto.pb", "antigravity_state.pbtxt"] {
+            let src_f = plat_dir.join(state_file);
+            let dst_f = ide_dir.join(state_file);
+            if src_f.exists() {
+                let src_len = std::fs::metadata(&src_f).map(|m| m.len()).unwrap_or(0);
+                let dst_len = std::fs::metadata(&dst_f).map(|m| m.len()).unwrap_or(0);
+                if (!dst_f.exists() || (dst_len < 1024 && src_len > dst_len))
+                    && std::fs::copy(&src_f, &dst_f).is_ok()
+                {
+                    changed = true;
+                }
+            }
+        }
+    }
+
     Ok(changed)
 }
 

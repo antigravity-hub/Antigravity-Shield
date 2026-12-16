@@ -20,7 +20,6 @@ interface IsolatedIdeButtonProps {
 export function IsolatedIdeButton({
     account,
     disabled = false,
-    layout = 'table',
 }: IsolatedIdeButtonProps) {
     const { t } = useTranslation();
     const { slots, launchSlot, switchSlotAccount, closeSlot } = useIdeSlotsStore();
@@ -28,7 +27,6 @@ export function IsolatedIdeButton({
     const runningSlots = slots.filter((s) => s.is_running);
     const ownedSlots = runningSlots.filter((s) => s.account_id === account.id);
     const hasOwned = ownedSlots.length > 0;
-    const isCard = layout === 'card';
 
     const [isOpen, setIsOpen] = useState(false);
     const btnRef = useRef<HTMLButtonElement>(null);
@@ -102,22 +100,28 @@ export function IsolatedIdeButton({
                         : t('accounts.open_project_isolated', 'Open Project in Isolated IDE')
                 }
                 className={cn(
-                    'relative inline-flex items-center gap-1 shrink-0 rounded-lg border transition-all cursor-pointer',
-                    isCard ? 'px-2 py-1 text-[11px] font-semibold' : 'p-1',
-                    disabled && 'opacity-50 cursor-not-allowed'
+                    'relative inline-flex items-center gap-1 shrink-0 rounded-lg p-1 transition-all cursor-pointer group/btn',
+                    disabled
+                        ? 'opacity-50 cursor-not-allowed text-slate-500 dark:text-slate-400'
+                        : hasOwned
+                            ? 'border font-bold'
+                            : 'hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm text-slate-600 dark:text-slate-300 hover:text-[var(--color-accent)]'
                 )}
-                style={{
-                    backgroundColor: hasOwned ? 'rgba(var(--color-accent-rgb), 0.18)' : 'var(--color-badge-bg)',
+                style={hasOwned && !disabled ? {
+                    backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
                     borderColor: 'var(--color-badge-border)',
                     color: 'var(--color-accent)',
-                    boxShadow: hasOwned ? '0 0 10px var(--color-accent-glow)' : undefined,
-                }}
+                    boxShadow: '0 0 10px var(--color-accent-glow)',
+                } : undefined}
             >
-                <AppWindow className="w-3.5 h-3.5 shrink-0" />
-                {isCard && (
-                    <span>{hasOwned ? shortSlotTag : t('accounts.isolated_short', 'Isolated')}</span>
+                {hasOwned && !disabled && (
+                    <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 z-10 pointer-events-none">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-80" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                        <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
+                    </span>
                 )}
-                {!isCard && hasOwned && (
+                <AppWindow className="w-3.5 h-3.5 shrink-0 group-hover/btn:scale-110 transition-transform" />
+                {hasOwned && (
                     <span className="text-[9px] font-bold leading-none px-0.5">
                         {shortSlotTag}
                     </span>

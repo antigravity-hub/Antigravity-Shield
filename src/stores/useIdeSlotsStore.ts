@@ -107,7 +107,15 @@ export const useIdeSlotsStore = create<IdeSlotsState>((set, get) => ({
                 slotId,
                 projectPath,
             });
-            await get().fetchSlots();
+            set((state) => ({
+                slots: [
+                    ...state.slots.filter((s) => s.slot_id !== info.slot_id),
+                    info,
+                ],
+            }));
+            setTimeout(() => {
+                void get().fetchSlots();
+            }, 1500);
             showToast(`Launched ${info.slot_id} (${info.email})`, 'success');
             return info;
         } catch (err) {
