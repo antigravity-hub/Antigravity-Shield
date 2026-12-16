@@ -181,28 +181,34 @@ export function ActiveIsolatedSlotsBar({
                             {t('dashboard.no_recent_projects', 'No conversations recorded in this time window.')}
                         </div>
                     ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
                             {projects.slice(0, 12).map((proj) => {
                                 const isFiltered = selectedProjectFilter === proj.workspace_path;
+                                const normProj = proj.workspace_path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+                                const activeSlot = runningSlots.find(
+                                    (s) => (s.project_path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === normProj
+                                );
+                                const isHighlighted = isFiltered || Boolean(activeSlot);
                                 return (
                                     <div
                                         key={proj.workspace_path}
                                         className={cn(
-                                            'flex flex-col gap-1.5 p-2 rounded-lg border transition-all',
-                                            isFiltered
+                                            'flex flex-col justify-between gap-2 p-2.5 rounded-xl border transition-all',
+                                            isHighlighted
                                                 ? 'border-current'
-                                                : 'border-slate-200/70 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
+                                                : 'border-slate-200/70 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white/80 dark:hover:bg-slate-800/60'
                                         )}
-                                        style={isFiltered ? {
+                                        style={isHighlighted ? {
                                             backgroundColor: 'var(--color-badge-bg)',
                                             borderColor: 'var(--color-badge-border)',
                                         } : undefined}
                                     >
-                                        <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center justify-between gap-2 min-w-0">
                                             <button
                                                 type="button"
+                                                dir="auto"
                                                 onClick={() => onSelectProjectFilter(isFiltered ? null : proj.workspace_path)}
-                                                className="text-xs font-bold text-slate-900 dark:text-slate-100 hover:underline truncate text-left cursor-pointer"
+                                                className="text-xs font-bold text-slate-900 dark:text-slate-100 hover:underline truncate text-left cursor-pointer min-w-0 flex-1"
                                                 title={proj.workspace_path}
                                             >
                                                 {proj.project_name}
@@ -211,7 +217,7 @@ export function ActiveIsolatedSlotsBar({
                                                 {(proj.sources || []).map((src) => (
                                                     <span
                                                         key={src}
-                                                        className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-200/70 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300"
+                                                        className="px-1.5 py-0.5 rounded-md text-[9px] font-semibold uppercase tracking-wide bg-slate-200/70 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300"
                                                     >
                                                         {src}
                                                     </span>
@@ -227,31 +233,63 @@ export function ActiveIsolatedSlotsBar({
                                                             await launchSlot(acc.id, proj.workspace_path, null);
                                                         }
                                                     }}
-                                                    className="p-1 rounded text-white cursor-pointer hover:opacity-90"
-                                                    style={{ backgroundColor: 'var(--color-primary-btn)' }}
-                                                    title={t('dashboard.open_in_isolated_slot', 'Open this project in an isolated IDE slot')}
+                                                    className={cn(
+                                                        'relative inline-flex items-center gap-1 p-1.5 rounded-lg border transition-all cursor-pointer',
+                                                        activeSlot
+                                                            ? 'font-bold'
+                                                            : 'border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:text-[var(--color-accent)] hover:border-[var(--color-badge-border)]'
+                                                    )}
+                                                    style={activeSlot ? {
+                                                        backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
+                                                        borderColor: 'var(--color-badge-border)',
+                                                        color: 'var(--color-accent)',
+                                                        boxShadow: '0 0 10px var(--color-accent-glow)',
+                                                    } : undefined}
+                                                    title={
+                                                        activeSlot
+                                                            ? `${activeSlot.slot_id.replace('slot_', 'S')} Active (${activeSlot.email})`
+                                                            : t('dashboard.open_in_isolated_slot', 'Open this project in an isolated IDE slot')
+                                                    }
                                                 >
-                                                    <ExternalLink className="w-3 h-3" />
+                                                    {activeSlot && (
+                                                        <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 z-10 pointer-events-none">
+                                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-80" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                                                            <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
+                                                        </span>
+                                                    )}
+                                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                                    {activeSlot && (
+                                                        <span className="text-[9px] font-bold leading-none">
+                                                            {activeSlot.slot_id.replace('slot_', 'S')}
+                                                        </span>
+                                                    )}
                                                 </button>
                                             </div>
                                         </div>
-                                        <div className="flex flex-wrap gap-1">
-                                            {proj.accounts.slice(0, 4).map((acc) => (
-                                                <button
-                                                    key={acc.email}
-                                                    type="button"
-                                                    onClick={() => onSelectAccountEmail(acc.email)}
-                                                    className="px-1.5 py-0.5 rounded text-[10px] font-medium border hover:opacity-80 cursor-pointer"
-                                                    style={{
-                                                        backgroundColor: 'var(--color-badge-bg)',
-                                                        borderColor: 'var(--color-badge-border)',
-                                                        color: 'var(--color-accent)',
-                                                    }}
-                                                    title={`${acc.email} (${acc.ide_env})`}
-                                                >
-                                                    {acc.email.split('@')[0]}
-                                                </button>
-                                            ))}
+                                        <div className="flex items-center justify-between gap-2 min-h-[20px]">
+                                            <div className="flex flex-wrap gap-1 min-w-0">
+                                                {proj.accounts.slice(0, 4).map((acc) => (
+                                                    <button
+                                                        key={acc.email}
+                                                        type="button"
+                                                        onClick={() => onSelectAccountEmail(acc.email)}
+                                                        className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border hover:opacity-80 cursor-pointer"
+                                                        style={{
+                                                            backgroundColor: 'var(--color-badge-bg)',
+                                                            borderColor: 'var(--color-badge-border)',
+                                                            color: 'var(--color-accent)',
+                                                        }}
+                                                        title={`${acc.email} (${acc.ide_env})`}
+                                                    >
+                                                        {acc.email.split('@')[0]}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            {proj.conversation_count > 0 && (
+                                                <span className="text-[10px] text-slate-400 dark:text-slate-500 shrink-0 tabular-nums">
+                                                    {proj.conversation_count} {t('dashboard.chats_short', 'chats')}
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                 );
