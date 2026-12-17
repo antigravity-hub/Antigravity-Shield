@@ -793,9 +793,11 @@ pub async fn token_has_aicode_scope(access_token: &str) -> Result<bool, String> 
         crate::utils::http::get_long_standard_client()
     };
 
+    let encoded_token: String =
+        url::form_urlencoded::byte_serialize(access_token.as_bytes()).collect();
     let url = format!(
         "https://oauth2.googleapis.com/tokeninfo?access_token={}",
-        urlencoding::encode(access_token)
+        encoded_token
     );
 
     let Ok(resp) = client
