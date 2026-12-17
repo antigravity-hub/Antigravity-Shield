@@ -109,6 +109,10 @@ export function detectVerificationKind(
         return 'captcha_challenge';
     }
 
+    if (!lowerUrl && lowerReason.includes('further action is required')) {
+        return 'phone_sms';
+    }
+
     return 'generic';
 }
 

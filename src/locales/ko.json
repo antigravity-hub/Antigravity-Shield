@@ -817,7 +817,9 @@
     "refreshing_validation_url": "Fetching fresh link...",
     "fresh_validation_url_ready": "Fresh link ready (expires in a few mins)",
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
-    "refresh_validation_url_btn": "Refresh Link"
+    "refresh_validation_url_btn": "Refresh Link",
+    "verify_card_title": "계정 인증",
+    "verify_card_desc": "브라우저에서 인증 링크를 열거나, 데스크톱에서 반복되면 휴대폰으로 QR 코드를 스캔하세요."
   },
   "settings": {
     "save": "설정 저장",

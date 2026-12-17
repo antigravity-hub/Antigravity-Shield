@@ -61,9 +61,13 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
             case 'captcha_challenge':
                 return t('accounts.verify_type_captcha', 'Security / Captcha Challenge');
             default:
-                return t('accounts.verification_guide.card_badge', 'Proven Solution');
+                return t('accounts.verify_type_generic', 'Browser / Account Verification');
         }
     })();
+    const needsCloudShellGuide =
+        !actionUrl ||
+        verificationKind === 'phone_sms' ||
+        rawReason.toLowerCase().includes('further action');
 
     // Clipboard copy handler
     const handleCopyUrl = (url: string) => {
@@ -368,28 +372,28 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
 
                     {/* SMART DIAGNOSIS CARD 5: Human Identity Verification Challenge */}
                     {isVerificationNeeded && actionUrl && !showRaw && (
-                        <div className="mt-3 p-4 rounded-xl border border-blue-200 dark:border-blue-800/60 bg-gradient-to-br from-blue-50/90 via-blue-50/40 to-white dark:from-blue-950/40 dark:via-base-200/50 dark:to-base-100 shadow-sm">
-                            <div className="flex items-start gap-3">
-                                <div className="p-2 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 ring-1 ring-blue-500/20 shrink-0">
-                                    <Sparkles className="w-5 h-5" />
+                        <div className="mt-3 p-3.5 rounded-xl border border-blue-200 dark:border-blue-800/60 bg-gradient-to-br from-blue-50/90 via-blue-50/40 to-white dark:from-blue-950/40 dark:via-base-200/50 dark:to-base-100 shadow-sm">
+                            <div className="flex items-start gap-2.5">
+                                <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 ring-1 ring-blue-500/20 shrink-0">
+                                    <Sparkles className="w-4 h-4" />
                                 </div>
-                                <div className="space-y-2.5 flex-1 min-w-0">
+                                <div className="space-y-2 flex-1 min-w-0">
                                     <div className="flex items-center justify-between gap-2 flex-wrap">
                                         <div className="text-xs font-bold text-blue-900 dark:text-blue-200">
-                                            {t('accounts.verification_method_1_title', 'Method 1 (Fastest & Recommended): Verify in Browser or Scan with Another Phone')}
+                                            {t('accounts.verify_card_title', 'Verify Account')}
                                         </div>
                                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-200 dark:bg-blue-800 text-blue-800 dark:text-blue-200 ring-1 ring-blue-300 dark:ring-blue-700">
                                             {verificationBadgeLabel}
                                         </span>
                                     </div>
                                     <p className="text-[11px] leading-relaxed text-blue-700 dark:text-blue-300">
-                                        {t('accounts.verification_method_1_desc', 'Open this direct verification link in your browser. If desktop verification loops or fails, scan or open the link on another mobile phone (preferably on cellular data) — Google trusts second devices and usually validates instantly without phone SMS!')}
+                                        {t('accounts.verify_card_desc', 'Open the verification link in your browser, or scan the QR code on a phone if desktop verification loops.')}
                                     </p>
-                                    <div className="pt-1 flex flex-wrap gap-2">
+                                    <div className="pt-0.5 flex flex-wrap gap-2">
                                         <button
                                             type="button"
                                             onClick={() => openExternalUrl(actionUrl)}
-                                            className="flex-1 min-w-[120px] flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all shadow-md active:scale-[0.98] cursor-pointer"
+                                            className="flex-1 min-w-[120px] flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all shadow-md active:scale-[0.98] cursor-pointer"
                                         >
                                             <ExternalLink className="w-3.5 h-3.5" />
                                             <span>{actionLabel || t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
@@ -397,7 +401,7 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
                                         <button
                                             type="button"
                                             onClick={() => setShowQrCode(!showQrCode)}
-                                            className="flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-200 rounded-lg border border-blue-300 dark:border-blue-700 transition-all active:scale-[0.98] cursor-pointer"
+                                            className="flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-bold bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-200 rounded-lg border border-blue-300 dark:border-blue-700 transition-all active:scale-[0.98] cursor-pointer"
                                             title={t('accounts.scan_with_phone_tooltip', 'Show QR code to scan with another mobile phone')}
                                         >
                                             <QrCode className="w-3.5 h-3.5" />
@@ -406,10 +410,10 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
                                         <button
                                             type="button"
                                             onClick={() => handleCopyUrl(actionUrl)}
-                                            className="flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-white dark:bg-base-300 hover:bg-gray-100 dark:hover:bg-base-200 text-gray-800 dark:text-gray-200 rounded-lg border border-gray-200 dark:border-gray-700 transition-all active:scale-[0.98] cursor-pointer"
+                                            className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-bold bg-white dark:bg-base-300 hover:bg-gray-100 dark:hover:bg-base-200 text-gray-800 dark:text-gray-200 rounded-lg border border-gray-200 dark:border-gray-700 transition-all active:scale-[0.98] cursor-pointer"
+                                            title={t('accounts.copy_validation_url', 'Copy Validation URL')}
                                         >
                                             <Copy className="w-3.5 h-3.5" />
-                                            <span>{t('accounts.copy_validation_url', 'Copy Validation URL')}</span>
                                         </button>
                                     </div>
 
@@ -429,8 +433,22 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
                         </div>
                     )}
 
-                    {/* Verification Loop & Further Action Required Fix Guide */}
-                    {isVerificationNeeded && !showRaw && (
+                    {/* Compact fallback link when direct browser verification is already available */}
+                    {isVerificationNeeded && !needsCloudShellGuide && !showRaw && (
+                        <div className="mt-2.5 flex items-center justify-end">
+                            <button
+                                type="button"
+                                onClick={() => openVerificationGuide()}
+                                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                            >
+                                <BookOpen className="w-3.5 h-3.5" />
+                                <span>{t('accounts.open_guide_btn', 'View Guide')}</span>
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Verification Loop & Further Action Required Fix Guide (only when no direct URL or Cloud Shell SMS is needed) */}
+                    {isVerificationNeeded && needsCloudShellGuide && !showRaw && (
                         <div className="mt-4 border border-amber-200 dark:border-amber-800/50 rounded-xl overflow-hidden shadow-sm bg-amber-50/40 dark:bg-amber-950/20">
                             <button
                                 onClick={() => setShowPdfGuide(!showPdfGuide)}

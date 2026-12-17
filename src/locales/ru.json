@@ -817,7 +817,9 @@
     "refreshing_validation_url": "Fetching fresh link...",
     "fresh_validation_url_ready": "Fresh link ready (expires in a few mins)",
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
-    "refresh_validation_url_btn": "Refresh Link"
+    "refresh_validation_url_btn": "Refresh Link",
+    "verify_card_title": "Подтвердить аккаунт",
+    "verify_card_desc": "Откройте ссылку в браузере или отсканируйте QR-код на телефоне, если проверка на ПК зациклилась."
   },
   "settings": {
     "save": "Сохранить настройки",

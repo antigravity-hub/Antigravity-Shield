@@ -694,16 +694,29 @@ function AccountRowContent({
                 isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
             )}>
                 {isTos ? (
-                    <div className="flex items-center justify-between gap-2.5 py-1.5 px-3 rounded-xl border bg-red-500/10 dark:bg-red-900/20 border-red-500/30 dark:border-red-500/30 shadow-sm animate-fadeIn">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <div className="p-1 rounded-lg bg-red-500/20 text-red-600 dark:text-red-400 shrink-0">
-                                <AlertTriangle className="w-3.5 h-3.5" />
+                    <div className="flex flex-col gap-1.5 py-1.5 px-2.5 rounded-xl border bg-red-500/10 dark:bg-red-900/20 border-red-500/30 dark:border-red-500/30 shadow-sm animate-fadeIn min-w-0 overflow-hidden">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                                <div className="p-1 rounded-md bg-red-500/20 text-red-600 dark:text-red-400 shrink-0">
+                                    <AlertTriangle className="w-3.5 h-3.5" />
+                                </div>
+                                <span className="text-xs font-bold text-red-800 dark:text-red-300 truncate">
+                                    {t('accounts.tos_violation_title', 'Suspended: Google Terms of Service')}
+                                </span>
                             </div>
-                            <span className="text-xs font-bold text-red-800 dark:text-red-300 truncate">
-                                {t('accounts.tos_violation_title', 'Suspended: Google Terms of Service')}
-                            </span>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onViewError();
+                                }}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline shrink-0 cursor-pointer"
+                                title={t('accounts.view_error_details_tooltip', 'View full error details')}
+                            >
+                                <span>{t('accounts.view_error', 'View Error')}</span>
+                            </button>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        <div className="flex items-center gap-1 flex-wrap">
                             {hasValidationUrl ? (
                                 <>
                                     <button
@@ -712,10 +725,10 @@ function AccountRowContent({
                                             e.stopPropagation();
                                             openExternalUrl(validationUrl!);
                                         }}
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg shadow-sm shadow-red-500/20 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold bg-red-600 hover:bg-red-700 text-white rounded-md shadow-sm shadow-red-500/20 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
                                         title={t('accounts.submit_appeal_tooltip', 'Open Google official appeal form in browser')}
                                     >
-                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        <ExternalLink className="w-3 h-3" />
                                         <span>{t('accounts.submit_appeal_btn', 'Submit Appeal')}</span>
                                     </button>
                                     <button
@@ -725,10 +738,10 @@ function AccountRowContent({
                                             copyToClipboard(validationUrl!);
                                             showToast(t('accounts.appeal_url_copied', 'Appeal link copied to clipboard'), 'success');
                                         }}
-                                        className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-red-500/20 rounded-lg transition-colors cursor-pointer shrink-0"
+                                        className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-red-500/20 rounded-md transition-colors cursor-pointer shrink-0"
                                         title={t('accounts.copy_appeal_url', 'Copy Appeal Link')}
                                     >
-                                        <Copy className="w-3.5 h-3.5" />
+                                        <Copy className="w-3 h-3" />
                                     </button>
                                 </>
                             ) : null}
@@ -738,38 +751,40 @@ function AccountRowContent({
                                     e.stopPropagation();
                                     if (onRefresh) onRefresh();
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-red-700 dark:text-red-300 hover:bg-red-500/20 rounded-lg border border-red-500/40 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-red-700 dark:text-red-300 hover:bg-red-500/20 rounded-md border border-red-500/40 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
                                 title={t('accounts.recheck_tooltip', 'Clear block status and re-check account quota')}
                             >
                                 <RefreshCw className={cn("w-3 h-3", isRefreshing && "animate-spin")} />
                                 <span>{t('accounts.recheck_btn', 'Re-check')}</span>
                             </button>
+                        </div>
+                    </div>
+                ) : account.validation_blocked ? (
+                    <div className="flex flex-col gap-1.5 py-1.5 px-2.5 rounded-xl border bg-amber-500/10 dark:bg-amber-900/20 border-amber-500/30 dark:border-amber-500/30 shadow-sm animate-fadeIn min-w-0 overflow-hidden">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                                <div className="p-1 rounded-md bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
+                                    <Clock className="w-3.5 h-3.5" />
+                                </div>
+                                <span className="text-xs font-bold text-amber-800 dark:text-amber-300 truncate">
+                                    {hasValidationUrl
+                                        ? t('accounts.browser_verification_msg', 'Browser verification available')
+                                        : t('accounts.verification_required_table_msg', 'Verification required — see guide')}
+                                </span>
+                            </div>
                             <button
                                 type="button"
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     onViewError();
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline shrink-0 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline shrink-0 cursor-pointer"
                                 title={t('accounts.view_error_details_tooltip', 'View full error details')}
                             >
                                 <span>{t('accounts.view_error', 'View Error')}</span>
                             </button>
                         </div>
-                    </div>
-                ) : account.validation_blocked ? (
-                    <div className="flex items-center justify-between gap-2.5 py-1.5 px-3 rounded-xl border bg-amber-500/10 dark:bg-amber-900/20 border-amber-500/30 dark:border-amber-500/30 shadow-sm animate-fadeIn">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <div className="p-1 rounded-lg bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
-                                <Clock className="w-3.5 h-3.5" />
-                            </div>
-                            <span className="text-xs font-bold text-amber-800 dark:text-amber-300 truncate">
-                                {hasValidationUrl
-                                    ? t('accounts.browser_verification_msg', 'Browser verification available')
-                                    : t('accounts.verification_required_table_msg', 'Verification required — see guide')}
-                            </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        <div className="flex items-center gap-1 flex-wrap">
                             {hasValidationUrl ? (
                                 <>
                                     <button
@@ -778,10 +793,10 @@ function AccountRowContent({
                                             e.stopPropagation();
                                             openExternalUrl(validationUrl!);
                                         }}
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-md shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
                                         title={t('accounts.verify_in_browser_tooltip', 'Open Google verification session in browser')}
                                     >
-                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        <ExternalLink className="w-3 h-3" />
                                         <span>{t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
                                     </button>
                                     <button
@@ -790,10 +805,10 @@ function AccountRowContent({
                                             e.stopPropagation();
                                             openVerificationQrModal(account.email, validationUrl!, account.id);
                                         }}
-                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 rounded-lg border border-blue-300/60 dark:border-blue-700/60 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 rounded-md border border-blue-300/60 dark:border-blue-700/60 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
                                         title={t('accounts.scan_with_phone_tooltip', 'Show QR code to scan with another mobile phone')}
                                     >
-                                        <QrCode className="w-3.5 h-3.5" />
+                                        <QrCode className="w-3 h-3" />
                                         <span>{t('accounts.scan_qr_btn', 'Scan with Phone')}</span>
                                     </button>
                                     <button
@@ -803,10 +818,10 @@ function AccountRowContent({
                                             copyToClipboard(validationUrl!);
                                             showToast(t('accounts.validation_url_copied', 'Verification link copied to clipboard'), 'success');
                                         }}
-                                        className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 rounded-lg transition-colors cursor-pointer shrink-0"
+                                        className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 rounded-md transition-colors cursor-pointer shrink-0"
                                         title={t('accounts.copy_validation_url', 'Copy Verification Link')}
                                     >
-                                        <Copy className="w-3.5 h-3.5" />
+                                        <Copy className="w-3 h-3" />
                                     </button>
                                 </>
                             ) : null}
@@ -816,10 +831,10 @@ function AccountRowContent({
                                     e.stopPropagation();
                                     openVerificationGuide();
                                 }}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 rounded-lg border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
-                                title={t('accounts.verification_method_2_title', 'Method 2: Google Cloud Shell SMS Verification Guide')}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 rounded-md border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                title={t('accounts.verification_method_2_title', 'Google Cloud Shell SMS Verification Guide')}
                             >
-                                <BookOpen className="w-3.5 h-3.5" />
+                                <BookOpen className="w-3 h-3" />
                                 <span>{t('accounts.open_guide_btn', 'View Guide')}</span>
                             </button>
                             <button
@@ -828,22 +843,11 @@ function AccountRowContent({
                                     e.stopPropagation();
                                     if (onRefresh) onRefresh();
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 rounded-lg border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 rounded-md border border-amber-500/40 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
                                 title={t('accounts.recheck_tooltip', 'Clear block status and re-check account quota')}
                             >
                                 <RefreshCw className={cn("w-3 h-3", isRefreshing && "animate-spin")} />
                                 <span>{t('accounts.recheck_btn', 'Re-check')}</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    onViewError();
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 hover:underline shrink-0 cursor-pointer"
-                                title={t('accounts.view_error_details_tooltip', 'View full error details')}
-                            >
-                                <span>{t('accounts.view_error', 'View Error')}</span>
                             </button>
                         </div>
                     </div>

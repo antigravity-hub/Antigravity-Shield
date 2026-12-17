@@ -817,7 +817,9 @@
     "refreshing_validation_url": "در حال دریافت لینک تازه...",
     "fresh_validation_url_ready": "لینک تازه آماده است (چند دقیقه اعتبار دارد)",
     "scan_with_phone_session_hint": "ابتدا در مرورگر با همین حساب گوگل وارد شوید. این لینک‌ها سریع منقضی می‌شوند — اگر خطای «Your session ended» دیدید، دکمه «بروزرسانی لینک» یا روش دوم را بزنید.",
-    "refresh_validation_url_btn": "بروزرسانی لینک"
+    "refresh_validation_url_btn": "بروزرسانی لینک",
+    "verify_card_title": "تأیید حساب",
+    "verify_card_desc": "لینک تأیید را در مرورگر باز کنید یا در صورت لوپ شدن، کیوآرکد را با گوشی اسکن کنید."
   },
   "settings": {
     "save": "ذخیره تنظیمات",

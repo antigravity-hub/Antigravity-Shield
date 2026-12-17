@@ -817,7 +817,9 @@
     "refreshing_validation_url": "Fetching fresh link...",
     "fresh_validation_url_ready": "Fresh link ready (expires in a few mins)",
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
-    "refresh_validation_url_btn": "Refresh Link"
+    "refresh_validation_url_btn": "Refresh Link",
+    "verify_card_title": "Xác minh tài khoản",
+    "verify_card_desc": "Mở liên kết xác minh trong trình duyệt hoặc quét mã QR trên điện thoại nếu bị lặp."
   },
   "settings": {
     "save": "Lưu Cài đặt",
