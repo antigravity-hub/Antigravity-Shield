@@ -854,6 +854,53 @@ pub fn sync_agy_chat_junctions() -> Result<bool, String> {
     sync_agy_chat_junctions_for_dir("antigravity_ide")
 }
 
+fn ensure_dir_junction(src: &std::path::Path, dst: &std::path::Path) -> Result<bool, String> {
+    if !src.exists() {
+        return Ok(false);
+    }
+    if dst.exists() {
+        if is_junction_or_symlink(dst) {
+            return Ok(false);
+        }
+        // Safely migrate any non-conflicting entries from dst -> src before linking
+        if let Ok(entries) = std::fs::read_dir(dst) {
+            for entry in entries.flatten() {
+                let target_file = src.join(entry.file_name());
+                if !target_file.exists() {
+                    let _ = std::fs::rename(entry.path(), target_file);
+                }
+            }
+        }
+        if std::fs::remove_dir_all(dst).is_err() {
+            return Ok(false);
+        }
+    }
+
+    if let Some(parent) = dst.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use crate::utils::command::CommandExtWrapper;
+        let status = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(dst)
+            .arg(src)
+            .creation_flags_windows()
+            .status()
+            .map_err(|e| format!("Failed to create junction {:?} -> {:?}: {}", dst, src, e))?;
+        return Ok(status.success());
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(src, dst)
+            .map_err(|e| format!("Failed to create symlink {:?} -> {:?}: {}", dst, src, e))?;
+        return Ok(true);
+    }
+}
+
 pub fn sync_agy_chat_junctions_for_dir(app_data_subdir: &str) -> Result<bool, String> {
     let home = dirs::home_dir().ok_or_else(|| "Failed to resolve home directory".to_string())?;
     let plat_dir = home.join(".gemini").join("antigravity");
@@ -864,65 +911,51 @@ pub fn sync_agy_chat_junctions_for_dir(app_data_subdir: &str) -> Result<bool, St
     let _ = std::fs::create_dir_all(&ide_dir);
 
     let mut changed = false;
-    for sub in ["conversations", "brain", "annotations"] {
+    for sub in ["conversations", "brain", "annotations", "implicit"] {
         let src = plat_dir.join(sub);
         let dst = ide_dir.join(sub);
-        if !src.exists() {
-            continue;
-        }
-        if dst.exists() {
-            if is_junction_or_symlink(&dst) {
-                continue;
-            }
-            // Safely migrate any non-conflicting entries from dst -> src before linking
-            if let Ok(entries) = std::fs::read_dir(&dst) {
-                for entry in entries.flatten() {
-                    let target_file = src.join(entry.file_name());
-                    if !target_file.exists() {
-                        let _ = std::fs::rename(entry.path(), target_file);
-                    }
-                }
-            }
-            if std::fs::remove_dir_all(&dst).is_err() {
-                continue;
-            }
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            use crate::utils::command::CommandExtWrapper;
-            let status = Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(&dst)
-                .arg(&src)
-                .creation_flags_windows()
-                .status()
-                .map_err(|e| format!("Failed to create junction for {}: {}", sub, e))?;
-            if status.success() {
-                changed = true;
-            }
-        }
-
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&src, &dst)
-                .map_err(|e| format!("Failed to create symlink for {}: {}", sub, e))?;
+        if ensure_dir_junction(&src, &dst)? {
             changed = true;
         }
     }
 
-    // Seed conversation index & state files so Projects / conversation history are populated
+    // Seed/refresh conversation index & state files from the newest available source
     // without hardlinking SQLite WAL across concurrent processes.
     if app_data_subdir != "antigravity" {
-        let src_db = plat_dir.join("conversation_summaries.db");
+        let ide_main_dir = home.join(".gemini").join("antigravity_ide");
+        let candidates = [&plat_dir, &ide_main_dir];
+        let newest_source_dir = candidates
+            .iter()
+            .filter(|dir| dir.join("conversation_summaries.db").exists())
+            .max_by_key(|dir| {
+                std::fs::metadata(dir.join("conversation_summaries.db"))
+                    .and_then(|m| m.modified())
+                    .ok()
+            })
+            .copied()
+            .unwrap_or(&plat_dir);
+
+        let src_db = newest_source_dir.join("conversation_summaries.db");
         let dst_db = ide_dir.join("conversation_summaries.db");
-        if src_db.exists() {
-            let src_len = std::fs::metadata(&src_db).map(|m| m.len()).unwrap_or(0);
-            let dst_len = std::fs::metadata(&dst_db).map(|m| m.len()).unwrap_or(0);
-            let needs_seed = !dst_db.exists() || (dst_len < 4_500_000 && src_len > dst_len + 1_000_000);
+        if src_db.exists() && src_db != dst_db {
+            let src_meta = std::fs::metadata(&src_db).ok();
+            let dst_meta = std::fs::metadata(&dst_db).ok();
+            let src_mtime = src_meta.as_ref().and_then(|m| m.modified().ok());
+            let dst_mtime = dst_meta.as_ref().and_then(|m| m.modified().ok());
+            let src_len = src_meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let dst_len = dst_meta.as_ref().map(|m| m.len()).unwrap_or(0);
+
+            let is_newer = match (src_mtime, dst_mtime) {
+                (Some(s), Some(d)) => s > d,
+                _ => false,
+            };
+            let needs_seed = !dst_db.exists()
+                || is_newer
+                || (dst_len < 4_500_000 && src_len > dst_len + 1_000_000);
+
             if needs_seed && std::fs::copy(&src_db, &dst_db).is_ok() {
                 for suffix in ["-wal", "-shm"] {
-                    let src_side = plat_dir.join(format!("conversation_summaries.db{}", suffix));
+                    let src_side = newest_source_dir.join(format!("conversation_summaries.db{}", suffix));
                     let dst_side = ide_dir.join(format!("conversation_summaries.db{}", suffix));
                     if src_side.exists() {
                         let _ = std::fs::copy(&src_side, &dst_side);
@@ -1989,9 +2022,22 @@ fn prepare_slot_credentials_and_db(
 
     // 5. Prepare isolated --user-data-dir and inject state.vscdb + storage.json
     let slot_dir = ide_slots_root()?.join(slot_id);
-    let global_storage = slot_dir.join("User").join("globalStorage");
+    let slot_user_dir = slot_dir.join("User");
+    let global_storage = slot_user_dir.join("globalStorage");
     std::fs::create_dir_all(&global_storage)
         .map_err(|e| format!("Failed to create slot globalStorage: {}", e))?;
+
+    // Link workspaceStorage & History via zero-disk NTFS junctions so opening a project
+    // in an isolated slot preserves its workspace state, open tabs, and file edit history.
+    if let Ok(base_db) = db::get_db_path(Some("ide")) {
+        if let Some(base_user_dir) = base_db.parent().and_then(|p| p.parent()) {
+            for sub in ["workspaceStorage", "History"] {
+                let src = base_user_dir.join(sub);
+                let dst = slot_user_dir.join(sub);
+                let _ = ensure_dir_junction(&src, &dst);
+            }
+        }
+    }
 
     let slot_db = global_storage.join("state.vscdb");
     if !slot_db.exists() {
