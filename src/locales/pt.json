@@ -827,7 +827,10 @@
     "recent_projects_error": "Não foi possível carregar os projetos recentes",
     "no_matching_projects": "Nenhum projeto correspondente encontrado",
     "no_recent_projects": "Nenhum projeto recente detectado ainda",
-    "no_recent_projects_hint": "Use «Escolher pasta» acima para abrir qualquer pasta."
+    "no_recent_projects_hint": "Use «Escolher pasta» acima para abrir qualquer pasta.",
+    "used_by_this_account": "Usado por esta conta",
+    "all_recent_projects": "Outros projetos recentes",
+    "used_ago": "Há {{time}}"
   },
   "settings": {
     "save": "Salvar Configurações",

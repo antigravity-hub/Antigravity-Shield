@@ -827,7 +827,10 @@
     "recent_projects_error": "Could not load recent projects",
     "no_matching_projects": "No matching projects found",
     "no_recent_projects": "No recent projects detected yet",
-    "no_recent_projects_hint": "Use \"Browse Folder\" above to open any project folder."
+    "no_recent_projects_hint": "Use \"Browse Folder\" above to open any project folder.",
+    "used_by_this_account": "Used by this account",
+    "all_recent_projects": "Other Recent Projects",
+    "used_ago": "Used {{time}} ago"
   },
   "settings": {
     "save": "Save Settings",

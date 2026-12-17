@@ -827,7 +827,10 @@
     "recent_projects_error": "No se pudieron cargar los proyectos recientes",
     "no_matching_projects": "No se encontraron proyectos coincidentes",
     "no_recent_projects": "Aún no se detectaron proyectos recientes",
-    "no_recent_projects_hint": "Usa «Elegir carpeta» arriba para abrir cualquier carpeta."
+    "no_recent_projects_hint": "Usa «Elegir carpeta» arriba para abrir cualquier carpeta.",
+    "used_by_this_account": "Usado por esta cuenta",
+    "all_recent_projects": "Otros proyectos recientes",
+    "used_ago": "Hace {{time}}"
   },
   "settings": {
     "save": "Guardar Configuración",

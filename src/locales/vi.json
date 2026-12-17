@@ -827,7 +827,10 @@
     "recent_projects_error": "Không thể tải danh sách dự án gần đây",
     "no_matching_projects": "Không tìm thấy dự án phù hợp",
     "no_recent_projects": "Chưa phát hiện dự án gần đây",
-    "no_recent_projects_hint": "Dùng \"Chọn thư mục\" ở trên để mở bất kỳ thư mục nào."
+    "no_recent_projects_hint": "Dùng \"Chọn thư mục\" ở trên để mở bất kỳ thư mục nào.",
+    "used_by_this_account": "Đã dùng bởi tài khoản này",
+    "all_recent_projects": "Dự án gần đây khác",
+    "used_ago": "{{time}} trước"
   },
   "settings": {
     "save": "Lưu Cài đặt",

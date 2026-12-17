@@ -23,6 +23,12 @@ import { Account } from '../../types/account';
 import { useIdeSlotsStore } from '../../stores/useIdeSlotsStore';
 import { cn } from '../../utils/cn';
 
+interface ProjectAccountTouch {
+    email: string;
+    last_seen_ts: number;
+    ide_env: string;
+}
+
 interface ProjectConversationItem {
     project_name: string;
     workspace_path: string;
@@ -30,6 +36,7 @@ interface ProjectConversationItem {
     total_steps: number;
     latest_title: string;
     last_activity_ts: number;
+    accounts?: ProjectAccountTouch[];
 }
 
 interface ProjectActivitySummary {
@@ -100,16 +107,31 @@ export function IsolatedProjectPickerModal({
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isOpen, fetchRecentProjects, onClose]);
 
-    const filteredProjects = useMemo(() => {
+    const { accountProjects, otherProjects } = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
-        if (!q) return projects;
-        return projects.filter(
-            (p) =>
-                p.project_name.toLowerCase().includes(q) ||
-                p.workspace_path.toLowerCase().includes(q) ||
-                (p.latest_title && p.latest_title.toLowerCase().includes(q))
-        );
-    }, [projects, searchQuery]);
+        const matches = (p: ProjectConversationItem) =>
+            !q ||
+            p.project_name.toLowerCase().includes(q) ||
+            p.workspace_path.toLowerCase().includes(q) ||
+            (p.latest_title && p.latest_title.toLowerCase().includes(q));
+
+        const targetEmail = account.email.toLowerCase();
+        const mine: { project: ProjectConversationItem; touch: ProjectAccountTouch }[] = [];
+        const rest: ProjectConversationItem[] = [];
+
+        for (const p of projects) {
+            if (!matches(p)) continue;
+            const touch = p.accounts?.find((a) => a.email.toLowerCase() === targetEmail);
+            if (touch) {
+                mine.push({ project: p, touch });
+            } else {
+                rest.push(p);
+            }
+        }
+
+        mine.sort((a, b) => (b.touch.last_seen_ts || 0) - (a.touch.last_seen_ts || 0));
+        return { accountProjects: mine, otherProjects: rest };
+    }, [projects, searchQuery, account.email]);
 
     const handleLaunchPath = async (workspacePath: string) => {
         if (launchingPath) return;
@@ -136,6 +158,97 @@ export function IsolatedProjectPickerModal({
     if (!isOpen) return null;
 
     const runningSlots = slots.filter((s) => s.is_running);
+
+    const renderProjectRow = (project: ProjectConversationItem, touch?: ProjectAccountTouch) => {
+        const isLaunching = launchingPath === project.workspace_path;
+        const activeSlot = runningSlots.find(
+            (s) =>
+                s.project_path &&
+                s.project_path.toLowerCase() === project.workspace_path.toLowerCase()
+        );
+        const displayTs = touch?.last_seen_ts || project.last_activity_ts;
+
+        return (
+            <button
+                key={project.workspace_path}
+                type="button"
+                disabled={Boolean(launchingPath)}
+                onClick={() => void handleLaunchPath(project.workspace_path)}
+                className={cn(
+                    'w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left transition-all cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]',
+                    touch
+                        ? 'bg-white dark:bg-slate-900/70 hover:shadow-sm'
+                        : 'border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/40 hover:bg-white dark:hover:bg-slate-800/70 hover:shadow-sm',
+                    launchingPath && !isLaunching && 'opacity-50 cursor-not-allowed'
+                )}
+                style={touch ? { borderColor: 'var(--color-badge-border)' } : undefined}
+            >
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <div
+                        className="p-1.5 rounded-lg border shrink-0 mt-0.5"
+                        style={{
+                            backgroundColor: 'var(--color-badge-bg)',
+                            borderColor: 'var(--color-badge-border)',
+                            color: 'var(--color-accent)',
+                        }}
+                    >
+                        {isLaunching ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                            <FolderGit2 className="w-3.5 h-3.5" />
+                        )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {project.project_name}
+                            </span>
+                            {touch && (
+                                <span
+                                    className="px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0"
+                                    style={{
+                                        backgroundColor: 'var(--color-badge-bg)',
+                                        borderColor: 'var(--color-badge-border)',
+                                        color: 'var(--color-accent)',
+                                    }}
+                                >
+                                    {t('accounts.used_ago', 'Used {{time}} ago', {
+                                        time: formatRelativeTime(touch.last_seen_ts),
+                                    })}
+                                </span>
+                            )}
+                            {activeSlot && (
+                                <span
+                                    className="px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0"
+                                    style={{
+                                        backgroundColor: 'var(--color-badge-bg)',
+                                        borderColor: 'var(--color-badge-border)',
+                                        color: 'var(--color-accent)',
+                                    }}
+                                >
+                                    {activeSlot.slot_id.replace('slot_', 'S')}
+                                </span>
+                            )}
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5">
+                            {project.workspace_path}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                        <Clock className="w-3 h-3" />
+                        {formatRelativeTime(displayTs)}
+                    </span>
+                    <ArrowUpRight
+                        className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                        style={{ color: 'var(--color-accent)' }}
+                    />
+                </div>
+            </button>
+        );
+    };
 
     return createPortal(
         <div
@@ -261,7 +374,7 @@ export function IsolatedProjectPickerModal({
                                 {t('common.retry', 'Retry')}
                             </button>
                         </div>
-                    ) : filteredProjects.length === 0 ? (
+                    ) : accountProjects.length === 0 && otherProjects.length === 0 ? (
                         <div className="py-8 px-4 text-center rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30">
                             <FolderGit2 className="w-7 h-7 mx-auto mb-2 text-slate-400" />
                             <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -274,79 +387,28 @@ export function IsolatedProjectPickerModal({
                             </p>
                         </div>
                     ) : (
-                        <div className="max-h-72 overflow-y-auto space-y-1.5 pr-0.5">
-                            {filteredProjects.map((project) => {
-                                const isLaunching = launchingPath === project.workspace_path;
-                                const activeSlot = runningSlots.find(
-                                    (s) =>
-                                        s.project_path &&
-                                        s.project_path.toLowerCase() === project.workspace_path.toLowerCase()
-                                );
-
-                                return (
-                                    <button
-                                        key={project.workspace_path}
-                                        type="button"
-                                        disabled={Boolean(launchingPath)}
-                                        onClick={() => void handleLaunchPath(project.workspace_path)}
-                                        className={cn(
-                                            'w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left transition-all cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]',
-                                            'border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/40 hover:bg-white dark:hover:bg-slate-800/70 hover:shadow-sm',
-                                            launchingPath && !isLaunching && 'opacity-50 cursor-not-allowed'
-                                        )}
+                        <div className="max-h-72 overflow-y-auto space-y-2.5 pr-0.5">
+                            {accountProjects.length > 0 && (
+                                <div className="space-y-1.5">
+                                    <div
+                                        className="px-1 text-[10px] font-bold uppercase tracking-wider"
+                                        style={{ color: 'var(--color-accent)' }}
                                     >
-                                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                            <div
-                                                className="p-1.5 rounded-lg border shrink-0 mt-0.5"
-                                                style={{
-                                                    backgroundColor: 'var(--color-badge-bg)',
-                                                    borderColor: 'var(--color-badge-border)',
-                                                    color: 'var(--color-accent)',
-                                                }}
-                                            >
-                                                {isLaunching ? (
-                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                ) : (
-                                                    <FolderGit2 className="w-3.5 h-3.5" />
-                                                )}
-                                            </div>
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex items-center gap-2 min-w-0">
-                                                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                                                        {project.project_name}
-                                                    </span>
-                                                    {activeSlot && (
-                                                        <span
-                                                            className="px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0"
-                                                            style={{
-                                                                backgroundColor: 'var(--color-badge-bg)',
-                                                                borderColor: 'var(--color-badge-border)',
-                                                                color: 'var(--color-accent)',
-                                                            }}
-                                                        >
-                                                            {activeSlot.slot_id.replace('slot_', 'S')}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5">
-                                                    {project.workspace_path}
-                                                </div>
-                                            </div>
+                                        {t('accounts.used_by_this_account', 'Used by this account')}
+                                    </div>
+                                    {accountProjects.map(({ project, touch }) => renderProjectRow(project, touch))}
+                                </div>
+                            )}
+                            {otherProjects.length > 0 && (
+                                <div className="space-y-1.5">
+                                    {accountProjects.length > 0 && (
+                                        <div className="px-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                            {t('accounts.all_recent_projects', 'Other Recent Projects')}
                                         </div>
-
-                                        <div className="flex items-center gap-2 shrink-0">
-                                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                                                <Clock className="w-3 h-3" />
-                                                {formatRelativeTime(project.last_activity_ts)}
-                                            </span>
-                                            <ArrowUpRight
-                                                className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                                                style={{ color: 'var(--color-accent)' }}
-                                            />
-                                        </div>
-                                    </button>
-                                );
-                            })}
+                                    )}
+                                    {otherProjects.map((project) => renderProjectRow(project))}
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>

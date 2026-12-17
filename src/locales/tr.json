@@ -827,7 +827,10 @@
     "recent_projects_error": "Son projeler yüklenemedi",
     "no_matching_projects": "Eşleşen proje bulunamadı",
     "no_recent_projects": "Henüz son proje algılanmadı",
-    "no_recent_projects_hint": "Herhangi bir proje klasörü açmak için yukarıdaki «Klasör Seç»i kullanın."
+    "no_recent_projects_hint": "Herhangi bir proje klasörü açmak için yukarıdaki «Klasör Seç»i kullanın.",
+    "used_by_this_account": "Bu hesap tarafından kullanıldı",
+    "all_recent_projects": "Diğer Son Projeler",
+    "used_ago": "{{time}} önce"
   },
   "settings": {
     "save": "Ayarları Kaydet",

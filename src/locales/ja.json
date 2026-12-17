@@ -827,7 +827,10 @@
     "recent_projects_error": "最近のプロジェクトを読み込めませんでした",
     "no_matching_projects": "一致するプロジェクトが見つかりません",
     "no_recent_projects": "最近のプロジェクトはまだ検出されていません",
-    "no_recent_projects_hint": "上の「フォルダを選択」から任意のプロジェクトを開けます。"
+    "no_recent_projects_hint": "上の「フォルダを選択」から任意のプロジェクトを開けます。",
+    "used_by_this_account": "このアカウントで使用済み",
+    "all_recent_projects": "その他の最近のプロジェクト",
+    "used_ago": "{{time}}前"
   },
   "settings": {
     "save": "設定を保存",

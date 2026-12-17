@@ -827,7 +827,10 @@
     "recent_projects_error": "无法加载最近项目",
     "no_matching_projects": "未找到匹配的项目",
     "no_recent_projects": "暂未检测到最近项目",
-    "no_recent_projects_hint": "点击上方“选择文件夹”打开任意项目目录。"
+    "no_recent_projects_hint": "点击上方“选择文件夹”打开任意项目目录。",
+    "used_by_this_account": "此账号使用过的项目",
+    "all_recent_projects": "其他最近项目",
+    "used_ago": "{{time}} 前"
   },
   "settings": {
     "save": "保存设置",

@@ -827,7 +827,10 @@
     "recent_projects_error": "Tidak dapat memuatkan projek terkini",
     "no_matching_projects": "Tiada projek sepadan ditemui",
     "no_recent_projects": "Belum ada projek terkini dikesan",
-    "no_recent_projects_hint": "Gunakan \"Pilih Folder\" di atas untuk membuka mana-mana folder."
+    "no_recent_projects_hint": "Gunakan \"Pilih Folder\" di atas untuk membuka mana-mana folder.",
+    "used_by_this_account": "Digunakan oleh akaun ini",
+    "all_recent_projects": "Projek Terkini Lain",
+    "used_ago": "{{time}} lalu"
   },
   "settings": {
     "save": "Simpan Tetapan",

@@ -827,7 +827,10 @@
     "recent_projects_error": "無法載入最近專案",
     "no_matching_projects": "找不到符合的專案",
     "no_recent_projects": "尚未偵測到最近專案",
-    "no_recent_projects_hint": "請使用上方的「選擇資料夾」開啟任意專案。"
+    "no_recent_projects_hint": "請使用上方的「選擇資料夾」開啟任意專案。",
+    "used_by_this_account": "此帳號使用過的專案",
+    "all_recent_projects": "其他最近專案",
+    "used_ago": "{{time}} 前"
   },
   "settings": {
     "save": "儲存設定",

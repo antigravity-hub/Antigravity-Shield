@@ -827,7 +827,10 @@
     "recent_projects_error": "تعذر تحميل المشاريع الأخيرة",
     "no_matching_projects": "لم يتم العثور على مشاريع مطابقة",
     "no_recent_projects": "لم يتم اكتشاف مشاريع حديثة بعد",
-    "no_recent_projects_hint": "استخدم «تصفح مجلد» أعلاه لفتح أي مجلد مشروع."
+    "no_recent_projects_hint": "استخدم «تصفح مجلد» أعلاه لفتح أي مجلد مشروع.",
+    "used_by_this_account": "مشاريع استخدمها هذا الحساب",
+    "all_recent_projects": "مشاريع حديثة أخرى",
+    "used_ago": "منذ {{time}}"
   },
   "settings": {
     "save": "حفظ الإعدادات",
