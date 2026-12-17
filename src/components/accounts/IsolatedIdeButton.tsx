@@ -6,10 +6,10 @@ import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { AppWindow, FolderPlus, ArrowRightLeft, X } from 'lucide-react';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Account } from '../../types/account';
 import { cn } from '../../utils/cn';
 import { useIdeSlotsStore } from '../../stores/useIdeSlotsStore';
+import { IsolatedProjectPickerModal } from './IsolatedProjectPickerModal';
 
 interface IsolatedIdeButtonProps {
     account: Account;
@@ -22,13 +22,14 @@ export function IsolatedIdeButton({
     disabled = false,
 }: IsolatedIdeButtonProps) {
     const { t } = useTranslation();
-    const { slots, launchSlot, switchSlotAccount, closeSlot } = useIdeSlotsStore();
+    const { slots, switchSlotAccount, closeSlot } = useIdeSlotsStore();
 
     const runningSlots = slots.filter((s) => s.is_running);
     const ownedSlots = runningSlots.filter((s) => s.account_id === account.id);
     const hasOwned = ownedSlots.length > 0;
 
     const [isOpen, setIsOpen] = useState(false);
+    const [isPickerOpen, setIsPickerOpen] = useState(false);
     const btnRef = useRef<HTMLButtonElement>(null);
     const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number }>({ right: 0 });
 
@@ -45,24 +46,13 @@ export function IsolatedIdeButton({
         };
     }, [isOpen]);
 
-    const openProjectPicker = async () => {
-        const selected = await openDialog({
-            directory: true,
-            multiple: false,
-            title: t('accounts.select_project_folder', 'Select Project Folder for Isolated IDE'),
-        });
-        if (typeof selected === 'string' && selected) {
-            await launchSlot(account.id, selected, null);
-        }
-    };
-
-    const handleClick = async (e: React.MouseEvent) => {
+    const handleClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         if (disabled) return;
 
-        // If no slots are currently running, 1-click directly opens folder picker
+        // If no slots are currently running, 1-click opens the recent projects & folder picker modal
         if (runningSlots.length === 0) {
-            await openProjectPicker();
+            setIsPickerOpen(true);
             return;
         }
 
@@ -147,9 +137,9 @@ export function IsolatedIdeButton({
 
                     <button
                         type="button"
-                        onClick={async () => {
+                        onClick={() => {
                             setIsOpen(false);
-                            await openProjectPicker();
+                            setIsPickerOpen(true);
                         }}
                         className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors text-left cursor-pointer mb-1.5"
                         style={{
@@ -220,6 +210,12 @@ export function IsolatedIdeButton({
                 </div>,
                 document.body
             )}
+
+            <IsolatedProjectPickerModal
+                isOpen={isPickerOpen}
+                account={account}
+                onClose={() => setIsPickerOpen(false)}
+            />
         </>
     );
 }

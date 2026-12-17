@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "Xác minh tài khoản",
-    "verify_card_desc": "Mở liên kết xác minh trong trình duyệt hoặc quét mã QR trên điện thoại nếu bị lặp."
+    "verify_card_desc": "Mở liên kết xác minh trong trình duyệt hoặc quét mã QR trên điện thoại nếu bị lặp.",
+    "isolated_picker_title": "Mở dự án trong IDE cô lập",
+    "search_recent_projects": "Lọc dự án gần đây...",
+    "browse_folder_btn": "Chọn thư mục",
+    "recent_projects_sorted": "Dự án gần đây (theo lần sửa cuối)",
+    "recent_projects_error": "Không thể tải danh sách dự án gần đây",
+    "no_matching_projects": "Không tìm thấy dự án phù hợp",
+    "no_recent_projects": "Chưa phát hiện dự án gần đây",
+    "no_recent_projects_hint": "Dùng \"Chọn thư mục\" ở trên để mở bất kỳ thư mục nào."
   },
   "settings": {
     "save": "Lưu Cài đặt",

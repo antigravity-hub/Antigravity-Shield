@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "Sahkan Akaun",
-    "verify_card_desc": "Buka pautan pengesahan di pelayar, atau imbas kod QR di telefon jika berulang."
+    "verify_card_desc": "Buka pautan pengesahan di pelayar, atau imbas kod QR di telefon jika berulang.",
+    "isolated_picker_title": "Buka Projek dalam IDE Terasing",
+    "search_recent_projects": "Tapis projek terkini...",
+    "browse_folder_btn": "Pilih Folder",
+    "recent_projects_sorted": "Projek Terkini (Mengikut Suntingan Terakhir)",
+    "recent_projects_error": "Tidak dapat memuatkan projek terkini",
+    "no_matching_projects": "Tiada projek sepadan ditemui",
+    "no_recent_projects": "Belum ada projek terkini dikesan",
+    "no_recent_projects_hint": "Gunakan \"Pilih Folder\" di atas untuk membuka mana-mana folder."
   },
   "settings": {
     "save": "Simpan Tetapan",

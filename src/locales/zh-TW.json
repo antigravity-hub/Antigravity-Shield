@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "驗證帳號",
-    "verify_card_desc": "在瀏覽器中開啟驗證連結；若桌面端重複驗證，請用手機掃碼。"
+    "verify_card_desc": "在瀏覽器中開啟驗證連結；若桌面端重複驗證，請用手機掃碼。",
+    "isolated_picker_title": "在隔離 IDE 中開啟專案",
+    "search_recent_projects": "篩選最近的專案...",
+    "browse_folder_btn": "選擇資料夾",
+    "recent_projects_sorted": "最近專案（依最後編輯時間排序）",
+    "recent_projects_error": "無法載入最近專案",
+    "no_matching_projects": "找不到符合的專案",
+    "no_recent_projects": "尚未偵測到最近專案",
+    "no_recent_projects_hint": "請使用上方的「選擇資料夾」開啟任意專案。"
   },
   "settings": {
     "save": "儲存設定",

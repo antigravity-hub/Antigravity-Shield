@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "Подтвердить аккаунт",
-    "verify_card_desc": "Откройте ссылку в браузере или отсканируйте QR-код на телефоне, если проверка на ПК зациклилась."
+    "verify_card_desc": "Откройте ссылку в браузере или отсканируйте QR-код на телефоне, если проверка на ПК зациклилась.",
+    "isolated_picker_title": "Открыть проект в изолированной IDE",
+    "search_recent_projects": "Фильтр недавних проектов...",
+    "browse_folder_btn": "Выбрать папку",
+    "recent_projects_sorted": "Недавние проекты (по времени изменения)",
+    "recent_projects_error": "Не удалось загрузить недавние проекты",
+    "no_matching_projects": "Подходящие проекты не найдены",
+    "no_recent_projects": "Недавние проекты пока не обнаружены",
+    "no_recent_projects_hint": "Нажмите «Выбрать папку» выше, чтобы открыть любой проект."
   },
   "settings": {
     "save": "Сохранить настройки",

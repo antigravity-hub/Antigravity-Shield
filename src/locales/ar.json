@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "تأكيد الحساب",
-    "verify_card_desc": "افتح رابط التحقق في المتصفح، أو امسح رمز QR بالهاتف إذا تكرر التحقق على سطح المكتب."
+    "verify_card_desc": "افتح رابط التحقق في المتصفح، أو امسح رمز QR بالهاتف إذا تكرر التحقق على سطح المكتب.",
+    "isolated_picker_title": "فتح مشروع في بيئة معزولة",
+    "search_recent_projects": "تصفية المشاريع الأخيرة...",
+    "browse_folder_btn": "تصفح مجلد",
+    "recent_projects_sorted": "المشاريع الأخيرة (مرتبة حسب آخر تعديل)",
+    "recent_projects_error": "تعذر تحميل المشاريع الأخيرة",
+    "no_matching_projects": "لم يتم العثور على مشاريع مطابقة",
+    "no_recent_projects": "لم يتم اكتشاف مشاريع حديثة بعد",
+    "no_recent_projects_hint": "استخدم «تصفح مجلد» أعلاه لفتح أي مجلد مشروع."
   },
   "settings": {
     "save": "حفظ الإعدادات",

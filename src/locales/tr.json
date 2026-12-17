@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "Hesabı Doğrula",
-    "verify_card_desc": "Doğrulama bağlantısını tarayıcıda açın veya masaüstünde döngüye girerse telefondan QR kodu tarayın."
+    "verify_card_desc": "Doğrulama bağlantısını tarayıcıda açın veya masaüstünde döngüye girerse telefondan QR kodu tarayın.",
+    "isolated_picker_title": "Projeyi İzole IDE'de Aç",
+    "search_recent_projects": "Son projeleri filtrele...",
+    "browse_folder_btn": "Klasör Seç",
+    "recent_projects_sorted": "Son Projeler (Son Düzenlemeye Göre)",
+    "recent_projects_error": "Son projeler yüklenemedi",
+    "no_matching_projects": "Eşleşen proje bulunamadı",
+    "no_recent_projects": "Henüz son proje algılanmadı",
+    "no_recent_projects_hint": "Herhangi bir proje klasörü açmak için yukarıdaki «Klasör Seç»i kullanın."
   },
   "settings": {
     "save": "Ayarları Kaydet",

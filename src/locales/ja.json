@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "アカウントを確認",
-    "verify_card_desc": "ブラウザで認証リンクを開くか、PCでループする場合はスマホでQRコードをスキャンしてください。"
+    "verify_card_desc": "ブラウザで認証リンクを開くか、PCでループする場合はスマホでQRコードをスキャンしてください。",
+    "isolated_picker_title": "分離されたIDEでプロジェクトを開く",
+    "search_recent_projects": "最近のプロジェクトを絞り込む...",
+    "browse_folder_btn": "フォルダを選択",
+    "recent_projects_sorted": "最近のプロジェクト（最終編集日時順）",
+    "recent_projects_error": "最近のプロジェクトを読み込めませんでした",
+    "no_matching_projects": "一致するプロジェクトが見つかりません",
+    "no_recent_projects": "最近のプロジェクトはまだ検出されていません",
+    "no_recent_projects_hint": "上の「フォルダを選択」から任意のプロジェクトを開けます。"
   },
   "settings": {
     "save": "設定を保存",

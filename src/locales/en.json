@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "Verify Account",
-    "verify_card_desc": "Open the verification link in your browser, or scan the QR code on a phone if desktop verification loops."
+    "verify_card_desc": "Open the verification link in your browser, or scan the QR code on a phone if desktop verification loops.",
+    "isolated_picker_title": "Open Project in Isolated IDE",
+    "search_recent_projects": "Filter recent projects...",
+    "browse_folder_btn": "Browse Folder",
+    "recent_projects_sorted": "Recent Projects (Sorted by Last Edit)",
+    "recent_projects_error": "Could not load recent projects",
+    "no_matching_projects": "No matching projects found",
+    "no_recent_projects": "No recent projects detected yet",
+    "no_recent_projects_hint": "Use \"Browse Folder\" above to open any project folder."
   },
   "settings": {
     "save": "Save Settings",

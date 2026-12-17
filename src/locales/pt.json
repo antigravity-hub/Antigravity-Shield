@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "Verificar conta",
-    "verify_card_desc": "Abra o link de verificação no navegador ou escaneie o código QR no celular se entrar em loop."
+    "verify_card_desc": "Abra o link de verificação no navegador ou escaneie o código QR no celular se entrar em loop.",
+    "isolated_picker_title": "Abrir projeto no IDE isolado",
+    "search_recent_projects": "Filtrar projetos recentes...",
+    "browse_folder_btn": "Escolher pasta",
+    "recent_projects_sorted": "Projetos recentes (ordenados pela última edição)",
+    "recent_projects_error": "Não foi possível carregar os projetos recentes",
+    "no_matching_projects": "Nenhum projeto correspondente encontrado",
+    "no_recent_projects": "Nenhum projeto recente detectado ainda",
+    "no_recent_projects_hint": "Use «Escolher pasta» acima para abrir qualquer pasta."
   },
   "settings": {
     "save": "Salvar Configurações",

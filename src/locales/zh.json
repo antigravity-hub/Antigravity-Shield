@@ -819,7 +819,15 @@
     "scan_with_phone_session_hint": "Sign in to this Google account in your browser first. Links expire quickly — if you see \"Your session ended\", click Refresh Link or use Method 2.",
     "refresh_validation_url_btn": "Refresh Link",
     "verify_card_title": "验证账号",
-    "verify_card_desc": "在浏览器中打开验证链接；如果桌面端循环验证，请用手机扫码。"
+    "verify_card_desc": "在浏览器中打开验证链接；如果桌面端循环验证，请用手机扫码。",
+    "isolated_picker_title": "在隔离 IDE 中打开项目",
+    "search_recent_projects": "筛选最近的项目...",
+    "browse_folder_btn": "选择文件夹",
+    "recent_projects_sorted": "最近项目（按最后编辑时间排序）",
+    "recent_projects_error": "无法加载最近项目",
+    "no_matching_projects": "未找到匹配的项目",
+    "no_recent_projects": "暂未检测到最近项目",
+    "no_recent_projects_hint": "点击上方“选择文件夹”打开任意项目目录。"
   },
   "settings": {
     "save": "保存设置",
