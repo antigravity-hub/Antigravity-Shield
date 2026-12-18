@@ -245,46 +245,49 @@ export function AccountActionControls({
                     )}
                 </button>
 
-                {/* Switch Target 2: Antigravity IDE */}
-                <button
-                    type="button"
-                    className={cn(
-                        "p-1 shrink-0 rounded-lg transition-all relative group/btn",
-                        isSwitchDisabled
-                            ? "opacity-50 cursor-not-allowed"
-                            : isIdeActive
-                                ? "border font-bold"
-                                : "hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400"
-                    )}
-                    style={isIdeActive && !isSwitchDisabled ? {
-                        backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
-                        borderColor: 'var(--color-badge-border)',
-                        boxShadow: '0 0 10px var(--color-accent-glow)',
-                        color: 'var(--color-accent)',
-                    } : undefined}
-                    onClick={() => onSwitch('ide')}
-                    disabled={isSwitchDisabled}
-                    title={getSwitchTooltip('ide', isIdeActive)}
-                >
-                    {isIdeActive && (
-                        <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 z-10 pointer-events-none">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-80" style={{ backgroundColor: 'var(--color-accent)' }}></span>
-                            <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
-                        </span>
-                    )}
-                    {isSwitching && switchingTarget === 'ide' ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500" />
-                    ) : (
-                        <AntigravityIdeIcon className="w-3.5 h-3.5 group-hover/btn:scale-110 transition-transform" />
-                    )}
-                </button>
+                {/* IDE Group: Main IDE + Isolated IDE Slot */}
+                <div className="flex items-center gap-0.5 rounded-lg border border-dashed border-slate-400/50 dark:border-slate-500/50 p-0.5">
+                    {/* Switch Target 2: Antigravity IDE */}
+                    <button
+                        type="button"
+                        className={cn(
+                            "p-1 shrink-0 rounded-lg transition-all relative group/btn",
+                            isSwitchDisabled
+                                ? "opacity-50 cursor-not-allowed"
+                                : isIdeActive
+                                    ? "border font-bold"
+                                    : "hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400"
+                        )}
+                        style={isIdeActive && !isSwitchDisabled ? {
+                            backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
+                            borderColor: 'var(--color-badge-border)',
+                            boxShadow: '0 0 10px var(--color-accent-glow)',
+                            color: 'var(--color-accent)',
+                        } : undefined}
+                        onClick={() => onSwitch('ide')}
+                        disabled={isSwitchDisabled}
+                        title={getSwitchTooltip('ide', isIdeActive)}
+                    >
+                        {isIdeActive && (
+                            <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2 z-10 pointer-events-none">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-80" style={{ backgroundColor: 'var(--color-accent)' }}></span>
+                                <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
+                            </span>
+                        )}
+                        {isSwitching && switchingTarget === 'ide' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500" />
+                        ) : (
+                            <AntigravityIdeIcon className="w-3.5 h-3.5 group-hover/btn:scale-110 transition-transform" />
+                        )}
+                    </button>
 
-                {/* Switch Target 3: Isolated IDE Slot (adjacent to IDE) */}
-                <IsolatedIdeButton
-                    account={account}
-                    disabled={isSwitchDisabled}
-                    layout={layout}
-                />
+                    {/* Switch Target 3: Isolated IDE Slot (adjacent to IDE) */}
+                    <IsolatedIdeButton
+                        account={account}
+                        disabled={isSwitchDisabled}
+                        layout={layout}
+                    />
+                </div>
 
                 {/* Switch Target 4: Antigravity CLI (agy) */}
                 <button
