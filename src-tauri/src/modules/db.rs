@@ -298,10 +298,19 @@ pub fn detect_active_email(target_ide: Option<&str>) -> Option<String> {
             return None;
         }
     } else if target_ide == Some("ide") {
-        // For IDE: prioritize ~/.gemini/google_accounts.json if present, as it is the canonical identity store for Antigravity IDE
+        // For IDE: prioritize IDE's own isolated state.vscdb and app_storage.json.
+        // ~/.gemini/google_accounts.json is shared with Platform/CLI, so reading it first
+        // causes Platform switches to falsely overwrite the IDE active badge.
+        if let Some((email_db, _)) = detect_active_email_from_db_with_mtime(target_ide) {
+            return Some(email_db);
+        }
+        if let Some((email_app, _)) = detect_active_email_from_app_storage(target_ide) {
+            return Some(email_app);
+        }
         if let Some(email_gemini) = detect_active_email_from_gemini_accounts() {
             return Some(email_gemini);
         }
+        return None;
     } else {
         if let Some((email_app, _)) = detect_active_email_from_app_storage(target_ide) {
             return Some(email_app);
