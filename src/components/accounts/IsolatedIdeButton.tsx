@@ -91,20 +91,20 @@ export function IsolatedIdeButton({
                         : t('accounts.open_project_isolated', 'Open Project in Isolated IDE')
                 }
                 className={cn(
-                    'relative inline-flex items-center gap-1 shrink-0 rounded-lg p-1 border border-dashed transition-all cursor-pointer group/btn',
+                    'relative inline-flex items-center gap-1 shrink-0 rounded-lg p-1 transition-all cursor-pointer group/btn',
                     disabled
-                        ? 'opacity-50 cursor-not-allowed border-slate-400/30 text-slate-500 dark:text-slate-400'
+                        ? 'opacity-50 cursor-not-allowed text-slate-500 dark:text-slate-400'
                         : hasOwned
-                            ? 'font-bold'
-                            : 'hover:shadow-sm'
+                            ? 'border font-bold'
+                            : 'hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm'
                 )}
                 style={!disabled ? {
                     backgroundColor: hasOwned
                         ? 'rgba(var(--color-accent-rgb), 0.18)'
-                        : 'rgba(var(--color-accent-rgb), 0.08)',
+                        : undefined,
                     borderColor: hasOwned
                         ? 'var(--color-accent)'
-                        : 'var(--color-badge-border)',
+                        : undefined,
                     color: 'var(--color-accent)',
                     boxShadow: hasOwned ? '0 0 10px var(--color-accent-glow)' : undefined,
                 } : undefined}
