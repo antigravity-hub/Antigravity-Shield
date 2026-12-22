@@ -201,12 +201,21 @@ export function getModelShortDisplayName(
 ): string {
     const full = getModelDisplayName(model, fallback);
     if (!full) return fallback ?? '';
-    return full
+    const short = full
         .replace(/Gemini\s+/i, 'G')
-        .replace(/\s*\(Thinking\)/i, '')
-        .replace(/\s*\(High\)/i, '')
-        .replace(/\s*\(Low\)/i, '')
+        .replace(/\s*\([^)]*\)/g, '')
         .trim();
+    if (/^G3\.1\b/i.test(short)) {
+        return 'nano banana';
+    }
+    if (/^Claude\b/i.test(short)) {
+        const versionMatch = short.match(/(\d+(?:\.\d+)?)/);
+        if (versionMatch) {
+            return `Claude ${versionMatch[1]}`;
+        }
+        return 'Claude';
+    }
+    return short;
 }
 
 /**

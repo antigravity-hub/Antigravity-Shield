@@ -121,6 +121,7 @@ interface SortableRowProps {
     quotaProvider?: 'gemini' | 'claude';
     showLastUsed?: boolean;
     columnOrder: string[];
+    columnWidths?: Record<string, number>;
     autoSort?: boolean;
     isFamilyMember?: boolean;
     isLastInFamily?: boolean;
@@ -147,6 +148,7 @@ interface AccountRowContentProps {
     quotaProvider?: 'gemini' | 'claude';
     showLastUsed?: boolean;
     columnOrder: string[];
+    columnWidths?: Record<string, number>;
     isFamilyMember?: boolean;
     isLastInFamily?: boolean;
 }
@@ -212,6 +214,7 @@ function SortableAccountRow({
     quotaProvider = 'gemini',
     showLastUsed,
     columnOrder,
+    columnWidths,
     autoSort = false,
     isFamilyMember = false,
     isLastInFamily = false,
@@ -308,6 +311,7 @@ function SortableAccountRow({
                 quotaProvider={quotaProvider}
                 showLastUsed={showLastUsed}
                 columnOrder={columnOrder}
+                columnWidths={columnWidths}
                 isFamilyMember={isFamilyMember}
                 isLastInFamily={isLastInFamily}
             />
@@ -340,6 +344,7 @@ function AccountRowContent({
     quotaProvider = 'gemini',
     showLastUsed,
     columnOrder,
+    columnWidths,
     isFamilyMember,
     isLastInFamily,
 }: AccountRowContentProps) {
@@ -689,10 +694,14 @@ function AccountRowContent({
         const hasValidationUrl = Boolean(validationUrl);
 
         return (
-            <td key="models" className={cn(
-                "px-2 py-1 align-middle w-[380px] min-w-[260px] max-w-[400px]",
-                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
-            )}>
+            <td
+                key="models"
+                style={columnWidths?.models ? { width: `${columnWidths.models}px`, maxWidth: `${columnWidths.models}px` } : { width: '420px', maxWidth: '420px' }}
+                className={cn(
+                    "px-2 py-1 align-middle min-w-[260px]",
+                    isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
+                )}
+            >
                 {isTos ? (
                     <div className="flex flex-col gap-1.5 py-1.5 px-2.5 rounded-xl border bg-red-500/10 dark:bg-red-900/20 border-red-500/30 dark:border-red-500/30 shadow-sm animate-fadeIn min-w-0 overflow-hidden">
                         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -1111,6 +1120,67 @@ function AccountTable({
         return [...DEFAULT_COLUMN_ORDER];
     });
 
+    const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => {
+        const defaults: Record<string, number> = {
+            email: 220,
+            models: 420,
+            five_hour: 90,
+            weekly: 120,
+            last_used: 90,
+        };
+        try {
+            const saved = localStorage.getItem('accounts_column_widths');
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                if (parsed && typeof parsed === 'object') {
+                    return { ...defaults, ...parsed };
+                }
+            }
+        } catch {
+            // ignore
+        }
+        return defaults;
+    });
+
+    const handleResizeStart = (colId: string, e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const th = (e.currentTarget as HTMLElement).parentElement;
+        const startX = e.clientX;
+        const startWidth = columnWidths[colId] ?? th?.getBoundingClientRect().width ?? 120;
+        const minWidths: Record<string, number> = {
+            email: 140,
+            models: 280,
+            five_hour: 72,
+            weekly: 100,
+            last_used: 72,
+        };
+        const minWidth = minWidths[colId] ?? 80;
+
+        const onMouseMove = (moveEvent: MouseEvent) => {
+            const nextWidth = Math.max(minWidth, Math.round(startWidth + (moveEvent.clientX - startX)));
+            setColumnWidths((prev) => ({ ...prev, [colId]: nextWidth }));
+        };
+
+        const onMouseUp = (upEvent: MouseEvent) => {
+            const finalWidth = Math.max(minWidth, Math.round(startWidth + (upEvent.clientX - startX)));
+            setColumnWidths((prev) => {
+                const updated = { ...prev, [colId]: finalWidth };
+                try {
+                    localStorage.setItem('accounts_column_widths', JSON.stringify(updated));
+                } catch {
+                    // ignore
+                }
+                return updated;
+            });
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+        };
+
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+    };
+
     const handleColumnDrop = (draggedId: string, targetId: string) => {
         if (draggedId === targetId) return;
         setColumnOrder((prev) => {
@@ -1179,17 +1249,30 @@ function AccountTable({
             title: t('accounts.drag_column_to_reorder', 'Drag column header to reorder'),
         };
 
+        const renderResizeHandle = (colId: string) => (
+            <div
+                onMouseDown={(e) => handleResizeStart(colId, e)}
+                onClick={(e) => e.stopPropagation()}
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
+                title={t('accounts.drag_to_resize_column', 'Drag to resize column')}
+                className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-[var(--color-accent)]/60 active:bg-[var(--color-accent)] transition-colors z-10"
+            />
+        );
+
         if (colId === 'email') {
             return (
                 <th
                     key="email"
                     {...commonHeaderProps}
-                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[180px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
+                    style={{ width: `${columnWidths.email ?? 220}px` }}
+                    className="relative px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[140px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
-                    <div className="flex items-center gap-1">
-                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60" />
+                    <div className="flex items-center gap-1 pr-2">
+                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
                         <span>{t('accounts.table.email')}</span>
                     </div>
+                    {renderResizeHandle('email')}
                 </th>
             );
         }
@@ -1198,12 +1281,14 @@ function AccountTable({
                 <th
                     key="models"
                     {...commonHeaderProps}
-                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-[380px] min-w-[260px] max-w-[400px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
+                    style={{ width: `${columnWidths.models ?? 420}px` }}
+                    className="relative px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[260px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
-                    <div className="flex items-center gap-1">
-                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60" />
+                    <div className="flex items-center gap-1 pr-2">
+                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
                         <span>{t('accounts.table.quota')}</span>
                     </div>
+                    {renderResizeHandle('models')}
                 </th>
             );
         }
@@ -1212,12 +1297,14 @@ function AccountTable({
                 <th
                     key="five_hour"
                     {...commonHeaderProps}
-                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-[86px] min-w-[80px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
+                    style={{ width: `${columnWidths.five_hour ?? 90}px` }}
+                    className="relative px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[72px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
-                    <div className="flex items-center gap-1">
-                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60" />
+                    <div className="flex items-center gap-1 pr-2">
+                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
                         <span>{t('accounts.table.five_hour_countdown', '5H Reset')}</span>
                     </div>
+                    {renderResizeHandle('five_hour')}
                 </th>
             );
         }
@@ -1226,11 +1313,12 @@ function AccountTable({
                 <th
                     key="weekly"
                     {...commonHeaderProps}
-                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-[118px] min-w-[114px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
+                    style={{ width: `${columnWidths.weekly ?? 120}px` }}
+                    className="relative px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[100px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-1 pr-2">
                         <div className="flex items-center gap-1">
-                            <GripVertical className="w-3 h-3 text-gray-400 opacity-60" />
+                            <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
                             <span>{t('accounts.table.weekly_countdown', 'Weekly Reset')}</span>
                         </div>
                         <HelpTooltip
@@ -1243,6 +1331,7 @@ function AccountTable({
                             className="shrink-0 normal-case"
                         />
                     </div>
+                    {renderResizeHandle('weekly')}
                 </th>
             );
         }
@@ -1251,12 +1340,14 @@ function AccountTable({
                 <th
                     key="last_used"
                     {...commonHeaderProps}
-                    className="px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-[85px] min-w-[80px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
+                    style={{ width: `${columnWidths.last_used ?? 90}px` }}
+                    className="relative px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[72px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
-                    <div className="flex items-center gap-1">
-                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60" />
+                    <div className="flex items-center gap-1 pr-2">
+                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
                         <span>{t('accounts.table.last_used')}</span>
                     </div>
+                    {renderResizeHandle('last_used')}
                 </th>
             );
         }
@@ -1383,6 +1474,7 @@ function AccountTable({
                                             quotaProvider={quotaProvider}
                                             showLastUsed={showLastUsed}
                                             columnOrder={columnOrder}
+                                            columnWidths={columnWidths}
                                             autoSort={autoSort}
                                             isFamilyMember={isFamilyMember}
                                             isLastInFamily={isLastInFamily}
@@ -1434,6 +1526,7 @@ function AccountTable({
                                         quotaProvider={quotaProvider}
                                         showLastUsed={showLastUsed}
                                         columnOrder={columnOrder}
+                                        columnWidths={columnWidths}
                                     />
                                 </tr>
                             </tbody>

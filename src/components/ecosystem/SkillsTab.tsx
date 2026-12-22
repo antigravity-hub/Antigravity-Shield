@@ -31,7 +31,6 @@ import {
   Calendar,
   GitBranch,
   BadgeCheck,
-  Bot,
   RefreshCw,
   Smartphone,
   TestTube,
@@ -52,7 +51,6 @@ import {
 import {
   SKILLS_SH_CATALOG,
 } from '../../config/skillsCatalog';
-import { AgentPlatformDropdown } from './AgentPlatformDropdown';
 import { SecurityAuditDropdown } from './SecurityAuditDropdown';
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
@@ -113,8 +111,6 @@ export const SkillsTab: React.FC = () => {
     setSelectedCategory,
     skillSource,
     setSkillSource,
-    selectedAgent,
-    setSelectedAgent,
     verifiedOnly,
     setVerifiedOnly,
     auditFilter,
@@ -287,19 +283,6 @@ export const SkillsTab: React.FC = () => {
       }
     }
 
-    // 6. AI Agent Platform Compatibility Filter (Item 2: 20 agents supported by SKILL.md)
-    if (selectedAgent !== 'all') {
-      // In Antigravity & Gemini, 100% of SKILL.md skills run natively
-      if (selectedAgent !== 'antigravity' && selectedAgent !== 'gemini') {
-        const agentKey = selectedAgent.toLowerCase();
-        const hasExplicit = item.supportedAgents && item.supportedAgents.some((ag) => ag.toLowerCase() === agentKey);
-        const inTags = item.tags && item.tags.some((tg) => tg.toLowerCase().includes(agentKey));
-        if (item.supportedAgents && item.supportedAgents.length > 0 && !hasExplicit && !inTags) {
-          return false;
-        }
-      }
-    }
-
     return true;
   });
 
@@ -338,7 +321,6 @@ export const SkillsTab: React.FC = () => {
     searchQuery,
     selectedCategory,
     skillSource,
-    selectedAgent,
     verifiedOnly,
     auditFilter,
     activeFirst,
@@ -663,22 +645,10 @@ export const SkillsTab: React.FC = () => {
         </div>
       </div>
 
-      {/* Advanced Secondary Controls: AI Agents Dropdown, Security Audits & Verified Toggle */}
+      {/* Advanced Secondary Controls: Security Audits & Verified Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-2.5 bg-slate-50/70 dark:bg-slate-900/50 rounded-2xl border border-slate-200/60 dark:border-slate-800/60">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* 1. AI Agent Compatibility Dropdown with Logos */}
-          <div className="flex items-center gap-1.5">
-            <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-              <Bot className="w-3.5 h-3.5" style={{ color: 'var(--color-accent)' }} />
-              <span>{t('ecosystem.agent_filter_label', 'Agent')}:</span>
-            </span>
-            <AgentPlatformDropdown
-              value={selectedAgent}
-              onChange={setSelectedAgent}
-            />
-          </div>
-
-          {/* 2. Security Audits Filter Dropdown with Checkboxes */}
+          {/* 1. Security Audits Filter Dropdown with Checkboxes */}
           <div className="flex items-center gap-1.5">
             <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
