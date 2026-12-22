@@ -269,6 +269,7 @@ pub fn is_antigravity_running(target_ide: Option<&str>) -> bool {
             .join(" ");
 
         let is_helper = args_str.contains("--type=")
+            || args_str.contains("conpty_console_list_agent")
             || name.contains("helper")
             || name.contains("plugin")
             || name.contains("renderer")
@@ -563,6 +564,7 @@ fn get_antigravity_pids(target_ide: Option<&str>) -> Vec<u32> {
             .join(" ");
 
         let is_helper = args_str.contains("--type=")
+            || args_str.contains("conpty_console_list_agent")
             || name.contains("helper")
             || name.contains("plugin")
             || name.contains("renderer")
