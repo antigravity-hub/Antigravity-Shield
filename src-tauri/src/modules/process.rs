@@ -668,10 +668,12 @@ pub fn close_antigravity(timeout_secs: u64, target_ide: Option<&str>) -> Result<
             ));
 
             for pid in &main_pids {
+                // Use non-blocking spawn so a hung Electron process tree cannot stall
+                // Phase 1 indefinitely beyond `graceful_timeout`.
                 let _ = Command::new("taskkill")
                     .args(["/T", "/PID", &pid.to_string()])
                     .creation_flags(0x08000000) // CREATE_NO_WINDOW
-                    .output();
+                    .spawn();
             }
 
             // Wait for graceful exit (max 5s instead of long freeze)
