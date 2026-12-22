@@ -586,9 +586,40 @@ pub fn start_scheduler(
     });
 }
 
+/// Resolves which account should be proactively refreshed for the shared
+/// `gemini:antigravity` keyring slot and `~/.gemini/oauth_creds.json`.
+///
+/// When Antigravity Platform is bound to an account, Platform owns the shared slot,
+/// so we prioritize Platform and avoid hijacking it with a stale/different CLI binding.
+fn resolve_shared_keepalive_account_id(
+    agy_id: Option<&str>,
+    platform_id: Option<&str>,
+) -> Option<String> {
+    let norm = |id: Option<&str>| id.map(str::trim).filter(|s| !s.is_empty());
+    match (norm(agy_id), norm(platform_id)) {
+        (_, Some(plat_id)) => Some(plat_id.to_string()),
+        (Some(cli_id), None) => Some(cli_id.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// Returns `true` when the CLI keep-alive daemon must skip overwriting the shared
+/// `gemini:antigravity` keyring / `~/.gemini/oauth_creds.json` and restarting the
+/// default hub because Antigravity Platform is actively bound to a different account.
+fn should_skip_cli_keyring_sync(target_id: &str, platform_id: Option<&str>) -> bool {
+    match platform_id {
+        Some(plat_id) => plat_id != target_id,
+        None => false,
+    }
+}
+
 /// Proactively monitors and refreshes the token of the currently active CLI account
 /// to ensure the system keyring and credentials files never carry an expired access token.
 /// This prevents Antigravity CLI (`agy`) from encountering network timeouts during internal token refreshes.
+///
+/// Safety invariant: CLI and Antigravity Platform share the `gemini:antigravity` keyring slot
+/// and `~/.gemini/antigravity/daemon/hub_*.json`. If Platform is bound to a different account,
+/// CLI keep-alive MUST NOT overwrite the shared keyring or send `/Restart` RPC to Platform's hub.
 pub async fn maintain_active_cli_session() {
     let active_targets = match crate::modules::account::get_active_target_accounts() {
         Ok(t) => t,
@@ -598,13 +629,29 @@ pub async fn maintain_active_cli_session() {
         }
     };
 
-    let target_account_id = active_targets.agy.or_else(|| {
-        crate::modules::account::get_current_account_id().ok().flatten()
-    });
+    if let (Some(ref cli_id), Some(ref plat_id)) = (&active_targets.agy, &active_targets.platform) {
+        if cli_id != plat_id {
+            logger::log_info(&format!(
+                "[Scheduler] Skipping CLI keep-alive for {} because Antigravity Platform owns the shared keyring on {}.",
+                cli_id, plat_id
+            ));
+        }
+    }
 
-    let Some(account_id) = target_account_id else {
+    let Some(account_id) = resolve_shared_keepalive_account_id(
+        active_targets.agy.as_deref(),
+        active_targets.platform.as_deref(),
+    ) else {
         return;
     };
+
+    if should_skip_cli_keyring_sync(&account_id, active_targets.platform.as_deref()) {
+        logger::log_info(&format!(
+            "[Scheduler] Skipping CLI keep-alive shared keyring sync for {} because Antigravity Platform is bound to a different account ({:?}).",
+            account_id, active_targets.platform
+        ));
+        return;
+    }
 
     let mut account = match crate::modules::account::load_account(&account_id) {
         Ok(acc) => acc,
@@ -622,7 +669,7 @@ pub async fn maintain_active_cli_session() {
     if needs_refresh {
         let remaining_secs = account.token.expiry_timestamp - now;
         logger::log_info(&format!(
-            "[Scheduler] Active CLI token for {} expiring soon (validity: {}s). Proactively refreshing...",
+            "[Scheduler] Active CLI/Platform token for {} expiring soon (validity: {}s). Proactively refreshing...",
             account.email, remaining_secs
         ));
 
@@ -640,25 +687,39 @@ pub async fn maintain_active_cli_session() {
                         ));
                     }
 
+                    // Re-check Platform binding BEFORE writing to the shared keyring or
+                    // restarting the shared hub daemon (guards against switch races during await).
+                    let latest_platform = crate::modules::account::get_active_target_accounts()
+                        .ok()
+                        .and_then(|t| t.platform);
+                    if should_skip_cli_keyring_sync(&account.id, latest_platform.as_deref()) {
+                        logger::log_info(&format!(
+                            "[Scheduler] Skipping shared keyring/hub update for {} because Platform switched to {:?} during refresh.",
+                            account.email, latest_platform
+                        ));
+                        return;
+                    }
+
+                    // write_to_system_keyring already syncs ~/.gemini/oauth_creds.json for non-isolated targets
                     if let Err(e) = crate::modules::integration::write_to_system_keyring(&account) {
                         logger::log_warn(&format!(
                             "[Scheduler] Failed to sync refreshed token to system keyring for {}: {}",
                             account.email, e
                         ));
+                        let _ = crate::modules::integration::write_to_file_credentials(&account);
                     }
 
-                    let _ = crate::modules::integration::write_to_file_credentials(&account);
                     crate::modules::integration::refresh_ide_daemons();
 
                     logger::log_info(&format!(
-                        "[Scheduler] Proactive CLI token refresh succeeded for {}. Keyring and credentials updated.",
+                        "[Scheduler] Proactive token refresh succeeded for {}. Keyring and credentials updated.",
                         account.email
                     ));
                 }
             }
             Err(e) => {
                 logger::log_warn(&format!(
-                    "[Scheduler] Proactive CLI token refresh failed for {}: {}",
+                    "[Scheduler] Proactive token refresh failed for {}: {}",
                     account.email, e
                 ));
             }
@@ -1063,5 +1124,57 @@ pub async fn trigger_warmup_for_account(account: &Account) {
                 account.email
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resolve_shared_keepalive_account_id, should_skip_cli_keyring_sync};
+
+    #[test]
+    fn skips_cli_sync_when_platform_bound_to_different_account() {
+        assert!(should_skip_cli_keyring_sync("medpooyesh-id", Some("zivar-id")));
+    }
+
+    #[test]
+    fn allows_cli_sync_when_platform_matches_cli_account() {
+        assert!(!should_skip_cli_keyring_sync("zivar-id", Some("zivar-id")));
+    }
+
+    #[test]
+    fn allows_cli_sync_when_platform_is_unset() {
+        assert!(!should_skip_cli_keyring_sync("medpooyesh-id", None));
+    }
+
+    #[test]
+    fn skips_on_empty_vs_non_empty_mismatch() {
+        assert!(should_skip_cli_keyring_sync("", Some("zivar-id")));
+        assert!(should_skip_cli_keyring_sync("medpooyesh-id", Some("")));
+    }
+
+    #[test]
+    fn prioritizes_platform_over_different_cli_for_shared_keepalive() {
+        assert_eq!(
+            resolve_shared_keepalive_account_id(Some("medpooyesh-id"), Some("zivar-id")),
+            Some("zivar-id".to_string())
+        );
+    }
+
+    #[test]
+    fn uses_cli_when_platform_is_unset_or_blank() {
+        assert_eq!(
+            resolve_shared_keepalive_account_id(Some("medpooyesh-id"), None),
+            Some("medpooyesh-id".to_string())
+        );
+        assert_eq!(
+            resolve_shared_keepalive_account_id(Some("medpooyesh-id"), Some("  ")),
+            Some("medpooyesh-id".to_string())
+        );
+    }
+
+    #[test]
+    fn returns_none_when_neither_cli_nor_platform_is_set() {
+        assert_eq!(resolve_shared_keepalive_account_id(None, None), None);
+        assert_eq!(resolve_shared_keepalive_account_id(Some(""), Some("")), None);
     }
 }

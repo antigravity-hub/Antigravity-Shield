@@ -3137,16 +3137,16 @@ async fn admin_toolkit_sync_active(
 
     let _ = crate::modules::account::set_current_account_id_with_target(&resolved_id, target_ide);
 
-    // Synchronize system keyring (gemini:antigravity) and device profile across IDE and Platform
+    // Synchronize target-isolated system keyring and device profile
     if let Ok(account) = crate::modules::account::load_account(&resolved_id) {
-        if let Err(e) = crate::modules::integration::write_to_system_keyring(&account) {
+        if let Err(e) = crate::modules::integration::write_to_system_keyring_for_target(&account, target_ide) {
             logger::log_warn(&format!(
-                "[Toolkit API] Warning: Failed to sync system keyring on switch: {}",
-                e
+                "[Toolkit API] Warning: Failed to sync system keyring on switch (target {:?}): {}",
+                target_ide, e
             ));
         }
         if target_ide == Some("ide") {
-            crate::modules::integration::refresh_ide_daemons();
+            crate::modules::integration::refresh_ide_daemons_for_target(Some("ide"));
         }
         if let Ok(storage_path) = crate::modules::device::get_storage_path(target_ide) {
             if let Some(ref profile) = account.device_profile {

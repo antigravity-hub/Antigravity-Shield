@@ -39,19 +39,40 @@ impl SystemIntegration for DesktopIntegration {
         ));
 
         if target_ide == Some("agy") {
-            write_to_system_keyring(account)?;
-            let _ = write_to_file_credentials(account);
+            let platform_running = process::is_antigravity_running(Some("platform"));
+            let platform_account_id = crate::modules::account::get_active_target_accounts()
+                .ok()
+                .and_then(|t| t.platform);
+            let platform_uses_other_account = platform_running
+                && platform_account_id
+                    .as_deref()
+                    .map(|id| id != account.id)
+                    .unwrap_or(false);
 
-            if let Ok(storage_path) = device::get_storage_path(target_ide) {
-                if let Some(ref profile) = account.device_profile {
-                    let _ = device::write_profile(&storage_path, profile);
+            if platform_uses_other_account {
+                // Do not overwrite the shared `gemini:antigravity` keyring slot or restart
+                // Platform's running hub daemon when Platform is bound to another account.
+                let _ = write_to_file_credentials(account);
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] Skipping shared keyring overwrite and hub /Restart RPC on CLI switch to {} because Antigravity Platform is running on a different account ({:?}). Updated ~/.gemini/oauth_creds.json only.",
+                    account.email, platform_account_id
+                ));
+            } else {
+                // write_to_system_keyring already syncs ~/.gemini/oauth_creds.json for non-isolated targets
+                if let Err(e) = write_to_system_keyring(account) {
+                    let _ = write_to_file_credentials(account);
+                    return Err(e);
                 }
+                refresh_ide_daemons();
             }
 
-            refresh_ide_daemons();
-
             let is_running = process::is_process_running_by_name("agy");
-            let msg = if is_running {
+            let msg = if platform_uses_other_account {
+                format!(
+                    "Account {} saved to CLI file creds only (Platform is running on another account; shared keyring & hub untouched).",
+                    account.email
+                )
+            } else if is_running {
                 format!(
                     "Account {} activated. Agy is running, token will be picked up automatically.",
                     account.email
@@ -215,19 +236,19 @@ impl SystemIntegration for DesktopIntegration {
         }
 
         // 2. Sync shared credentials (~/.gemini/ & system keyring)
-        // Platform and IDE share the `agy.exe` hub and `gemini:antigravity` keyring slot;
-        // skipping this when IDE is active leaves Platform stuck on the previous account.
-        if let Err(e) = write_to_file_credentials(account) {
-            crate::modules::logger::log_warn(&format!(
-                "[Desktop] Platform file credential sync warning: {}",
-                e
-            ));
-        }
+        // Platform uses the `gemini:antigravity` keyring slot;
+        // write_to_system_keyring_for_target also syncs ~/.gemini/oauth_creds.json.
         if let Err(e) = write_to_system_keyring_for_target(account, target_platform) {
             crate::modules::logger::log_warn(&format!(
                 "[Desktop] Platform keyring write warning: {}",
                 e
             ));
+            if let Err(fe) = write_to_file_credentials(account) {
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] Platform file credential sync warning: {}",
+                    fe
+                ));
+            }
         }
 
         // 3. Write storage profile for platform
@@ -267,24 +288,28 @@ impl SystemIntegration for DesktopIntegration {
         // 6. Refresh Platform's agy.exe language server daemons (~/.gemini/antigravity/daemon)
         refresh_ide_daemons_for_target(target_platform);
 
-        // 7. Restart Platform if it was running so Electron loads the newly injected account
+        // 7. Launch or restart Platform so Electron loads the newly injected account
         if was_running {
             crate::modules::logger::log_info(
                 "[Desktop] Restarting Antigravity Platform with new account...",
             );
-            if let Err(e) = process::start_antigravity(target_platform) {
-                crate::modules::logger::log_warn(&format!(
-                    "[Desktop] Failed to restart Antigravity Platform: {}",
-                    e
-                ));
-            }
+        } else {
+            crate::modules::logger::log_info(
+                "[Desktop] Antigravity Platform is not running. Launching Platform with new account...",
+            );
+        }
+        if let Err(e) = process::start_antigravity(target_platform) {
+            crate::modules::logger::log_warn(&format!(
+                "[Desktop] Failed to start Antigravity Platform: {}",
+                e
+            ));
         }
 
-        // 6. Notification & Tray
+        // 8. Notification & Tray
         let notif_body = if was_running {
             format!("⚡ Switched to {} (Reloaded)", account.email)
         } else {
-            format!("⚡ Switched to {}", account.email)
+            format!("⚡ Switched to {} (Launched)", account.email)
         };
         self.show_notification("Antigravity Platform", &notif_body);
         self.update_tray();
@@ -1091,6 +1116,7 @@ pub(crate) fn write_to_system_keyring_for_target(
     struct KeyringPayload {
         token: KeyringTokenDetails,
         auth_method: String,
+        id_token_email: String,
     }
 
     let payload_json = serde_json::to_string(&KeyringPayload {
@@ -1101,6 +1127,7 @@ pub(crate) fn write_to_system_keyring_for_target(
             expiry: expiry_str,
         },
         auth_method: "consumer".to_string(),
+        id_token_email: account.email.clone(),
     })
     .map_err(|e| format!("Failed to serialize keyring JSON: {}", e))?;
 
@@ -1594,8 +1621,8 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
                                 let restart_url = format!("http://127.0.0.1:{}/Restart", port);
 
                                 crate::modules::logger::log_info(&format!(
-                                    "[Desktop] Sending /Restart RPC to agy.exe hub (PID: {}, Port: {})",
-                                    pid_val, port
+                                    "[Desktop] Sending /Restart RPC to {} hub (PID: {}, Port: {}, target: {:?})",
+                                    proc_name, pid_val, port, target_ide
                                 ));
 
                                 // Try Connect-RPC / LanguageServerService/Restart first
@@ -1608,8 +1635,8 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
                                     if resp.status().is_success() {
                                         rpc_success = true;
                                         crate::modules::logger::log_info(&format!(
-                                            "[Desktop] agy.exe (PID: {}) gracefully acknowledged LanguageServerService/Restart",
-                                            pid_val
+                                            "[Desktop] {} (PID: {}) gracefully acknowledged LanguageServerService/Restart",
+                                            proc_name, pid_val
                                         ));
                                     }
                                 }
@@ -1624,8 +1651,8 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
                                         if resp.status().is_success() {
                                             rpc_success = true;
                                             crate::modules::logger::log_info(&format!(
-                                                "[Desktop] agy.exe (PID: {}) acknowledged /Restart RPC",
-                                                pid_val
+                                                "[Desktop] {} (PID: {}) acknowledged /Restart RPC",
+                                                proc_name, pid_val
                                             ));
                                         }
                                     }
@@ -1635,8 +1662,8 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
                             // If RPC didn't succeed, fallback to safe termination so stale tokens don't remain in RAM
                             if !rpc_success {
                                 crate::modules::logger::log_warn(&format!(
-                                    "[Desktop] RPC signal unavailable for agy.exe (PID: {}). Safely restarting daemon...",
-                                    pid_val
+                                    "[Desktop] RPC signal unavailable for {} (PID: {}). Safely restarting daemon...",
+                                    proc_name, pid_val
                                 ));
                                 let _ = proc.kill();
                             }
