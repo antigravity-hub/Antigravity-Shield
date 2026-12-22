@@ -5,7 +5,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { AppWindow, FolderPlus, ArrowRightLeft, X } from 'lucide-react';
+import { FolderPlus, ArrowRightLeft, X } from 'lucide-react';
+import { AntigravityIdeIcon } from '../common/TargetAppIcons';
 import { Account } from '../../types/account';
 import { cn } from '../../utils/cn';
 import { useIdeSlotsStore } from '../../stores/useIdeSlotsStore';
@@ -90,18 +91,22 @@ export function IsolatedIdeButton({
                         : t('accounts.open_project_isolated', 'Open Project in Isolated IDE')
                 }
                 className={cn(
-                    'relative inline-flex items-center gap-1 shrink-0 rounded-lg p-1 transition-all cursor-pointer group/btn',
+                    'relative inline-flex items-center gap-1 shrink-0 rounded-lg p-1 border border-dashed transition-all cursor-pointer group/btn',
                     disabled
-                        ? 'opacity-50 cursor-not-allowed text-slate-500 dark:text-slate-400'
+                        ? 'opacity-50 cursor-not-allowed border-slate-400/30 text-slate-500 dark:text-slate-400'
                         : hasOwned
-                            ? 'border font-bold'
-                            : 'hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm text-slate-600 dark:text-slate-300 hover:text-[var(--color-accent)]'
+                            ? 'font-bold'
+                            : 'hover:shadow-sm'
                 )}
-                style={hasOwned && !disabled ? {
-                    backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
-                    borderColor: 'var(--color-badge-border)',
+                style={!disabled ? {
+                    backgroundColor: hasOwned
+                        ? 'rgba(var(--color-accent-rgb), 0.18)'
+                        : 'rgba(var(--color-accent-rgb), 0.08)',
+                    borderColor: hasOwned
+                        ? 'var(--color-accent)'
+                        : 'var(--color-badge-border)',
                     color: 'var(--color-accent)',
-                    boxShadow: '0 0 10px var(--color-accent-glow)',
+                    boxShadow: hasOwned ? '0 0 10px var(--color-accent-glow)' : undefined,
                 } : undefined}
             >
                 {hasOwned && !disabled && (
@@ -110,7 +115,7 @@ export function IsolatedIdeButton({
                         <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                     </span>
                 )}
-                <AppWindow className="w-3.5 h-3.5 shrink-0 group-hover/btn:scale-110 transition-transform" />
+                <AntigravityIdeIcon className="w-3.5 h-3.5 shrink-0 grayscale brightness-125 contrast-110 opacity-90 group-hover/btn:scale-110 group-hover/btn:opacity-100 transition-all" />
                 {hasOwned && (
                     <span className="text-[9px] font-bold leading-none px-0.5">
                         {shortSlotTag}
