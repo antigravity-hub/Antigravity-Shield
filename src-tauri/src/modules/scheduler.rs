@@ -595,7 +595,9 @@ fn resolve_shared_keepalive_account_id(
     agy_id: Option<&str>,
     platform_id: Option<&str>,
 ) -> Option<String> {
-    let norm = |id: Option<&str>| id.map(str::trim).filter(|s| !s.is_empty());
+    fn norm(id: Option<&str>) -> Option<&str> {
+        id.map(str::trim).filter(|s| !s.is_empty())
+    }
     match (norm(agy_id), norm(platform_id)) {
         (_, Some(plat_id)) => Some(plat_id.to_string()),
         (Some(cli_id), None) => Some(cli_id.to_string()),
