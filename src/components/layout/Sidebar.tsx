@@ -20,8 +20,10 @@ import {
   Sun,
   Moon,
   ShieldCheck,
+  Heart,
 } from 'lucide-react';
 import { useConfigStore } from '../../stores/useConfigStore';
+import { useSupportModalStore } from '../../stores/useSupportModalStore';
 import { NavVersionBadge } from '../navbar/NavVersionBadge';
 import { AccentColorPicker } from '../common/AccentColorPicker';
 import { SidebarToolkitBadge } from './SidebarToolkitBadge';
@@ -45,6 +47,7 @@ export const Sidebar: React.FC = () => {
   const { t, i18n } = useTranslation();
   const location = useLocation();
   const { config, saveConfig, updateTheme, updateLanguage, isMenuItemHidden } = useConfigStore();
+  const { openModal } = useSupportModalStore();
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     return localStorage.getItem('antigravity_sidebar_collapsed') === 'true';
   });
@@ -320,6 +323,15 @@ export const Sidebar: React.FC = () => {
               languages={LANGUAGES}
               onLanguageChange={handleLanguageChange}
             />
+
+            {/* Support Developer */}
+            <button
+              onClick={openModal}
+              title={t('settings.about.support_btn', 'Support Developer')}
+              className="p-2 rounded-xl text-rose-500/80 hover:text-rose-500 dark:text-rose-400/80 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all active:scale-95 cursor-pointer group"
+            >
+              <Heart className="w-4 h-4 fill-rose-500/15 group-hover:fill-rose-500/40 transition-colors" />
+            </button>
           </div>
 
           {!collapsed ? (
