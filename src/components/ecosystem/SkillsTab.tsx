@@ -323,6 +323,7 @@ export const SkillsTab: React.FC = () => {
     skillSource,
     verifiedOnly,
     auditFilter,
+    selectedAuditFilters,
     activeFirst,
   ]);
 
