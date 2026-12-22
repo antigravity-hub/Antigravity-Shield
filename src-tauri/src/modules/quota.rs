@@ -1510,3 +1510,40 @@ pub async fn warm_up_account(account_id: &str) -> Result<String, String> {
         warmed_count
     ))
 }
+
+/// Checks whether the account's OAuth access token carries the `https://www.googleapis.com/auth/aicode`
+/// scope required by Antigravity Platform/IDE v2.40+.
+///
+/// Returns:
+/// - `Some(false)` when upstream explicitly rejects with 403 `ACCESS_TOKEN_SCOPE_INSUFFICIENT`
+/// - `Some(true)` when the endpoint succeeds
+/// - `None` on transient network or unrelated errors (never produces false positives)
+pub async fn check_aicode_scope(access_token: &str, account_id: Option<&str>) -> Option<bool> {
+    let client = create_standard_client(account_id).await;
+    let res = client
+        .post("https://aicode.googleapis.com/v1alpha:fetchLicenses")
+        .header(
+            rquest::header::AUTHORIZATION,
+            format!("Bearer {}", access_token),
+        )
+        .header(rquest::header::CONTENT_TYPE, "application/json")
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .ok()?;
+
+    let status = res.status();
+    if status.is_success() {
+        return Some(true);
+    }
+    if status.as_u16() == 403 {
+        if let Ok(body) = res.text().await {
+            if body.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT")
+                || body.contains("insufficient authentication scopes")
+            {
+                return Some(false);
+            }
+        }
+    }
+    None
+}

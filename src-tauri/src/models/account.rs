@@ -66,6 +66,13 @@ pub struct Account {
     /// [NEW] validate链接 URL (#1522)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validation_url: Option<String>,
+    /// True when the account's OAuth refresh token lacks required scopes (e.g. `auth/aicode`)
+    /// and needs a one-time re-authorization via Google consent screen.
+    #[serde(default)]
+    pub needs_reauth: bool,
+    /// Machine-readable reason why re-authentication is required (e.g. `missing_aicode_scope`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_reauth_reason: Option<String>,
     pub created_at: i64,
     pub last_used: i64,
     /// 绑定的代理 ID (None = 使用全局代理池)
@@ -118,6 +125,8 @@ impl Account {
             validation_blocked_until: None,
             validation_blocked_reason: None,
             validation_url: None,
+            needs_reauth: false,
+            needs_reauth_reason: None,
             created_at: now,
             last_used: now,
             proxy_id: None,

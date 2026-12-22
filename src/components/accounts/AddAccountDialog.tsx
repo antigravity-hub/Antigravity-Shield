@@ -57,6 +57,16 @@ function AddAccountDialog({ onAdd, showText = true }: AddAccountDialogProps) {
         }
     }, [isOpen, activeTab]);
 
+    // Allow account rows/cards to open the OAuth re-login modal directly
+    useEffect(() => {
+        const handleOpenReauth = () => {
+            setActiveTab(isTauri() ? 'oauth' : 'token');
+            setIsOpen(true);
+        };
+        window.addEventListener('shield:open-reauth-modal', handleOpenReauth);
+        return () => window.removeEventListener('shield:open-reauth-modal', handleOpenReauth);
+    }, []);
+
     // Listen for OAuth URL
     useEffect(() => {
         if (!isTauri()) return;

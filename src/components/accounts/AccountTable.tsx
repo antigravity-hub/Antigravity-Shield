@@ -45,6 +45,7 @@ import {
     QrCode,
     AlertTriangle,
     Users,
+    LogIn,
 } from 'lucide-react';
 import type { Account, ModelQuota } from '../../types/account';
 import { useTranslation } from 'react-i18next';
@@ -590,6 +591,25 @@ function AccountRowContent({
                                 <Clock className="w-2.5 h-2.5" />
                             )}
                             <span className="underline decoration-dotted underline-offset-2">{validationBlockedLabel}</span>
+                        </button>
+                    )}
+                    {account.needs_reauth && (
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                window.dispatchEvent(new CustomEvent('shield:open-reauth-modal', { detail: { email: account.email } }));
+                            }}
+                            className="px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 shadow-sm border cursor-pointer transition-colors"
+                            style={{
+                                backgroundColor: 'var(--color-badge-bg)',
+                                borderColor: 'var(--color-badge-border)',
+                                color: 'var(--color-accent)',
+                            }}
+                            title={t('accounts.needs_reauth_tooltip', 'Missing auth/aicode scope required by Antigravity v2.40+. Click to re-login (open in browser or copy URL).')}
+                        >
+                            <LogIn className="w-2.5 h-2.5" />
+                            <span className="underline decoration-dotted underline-offset-2">{t('accounts.relogin_badge', 'Re-login')}</span>
                         </button>
                     )}
 

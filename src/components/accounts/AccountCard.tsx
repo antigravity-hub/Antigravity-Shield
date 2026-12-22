@@ -3,7 +3,7 @@
  * Repository: https://github.com/antigravity-hub/Antigravity-Shield
  */
 import { useMemo, useState } from 'react';
-import { Lock, Ban, Diamond, Gem, Circle, X, Check, Clock, Bot, Sparkles, Tag, BookOpen, RefreshCw, ExternalLink, Copy, QrCode, AlertTriangle, Users } from 'lucide-react';
+import { Lock, Ban, Diamond, Gem, Circle, X, Check, Clock, Bot, Sparkles, Tag, BookOpen, RefreshCw, ExternalLink, Copy, QrCode, AlertTriangle, Users, LogIn } from 'lucide-react';
 import { Account, ModelQuota } from '../../types/account';
 import { cn } from '../../utils/cn';
 import { useTranslation } from 'react-i18next';
@@ -374,6 +374,25 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                         <Clock className="w-2.5 h-2.5" />
                                     )}
                                     <span className="underline decoration-dotted underline-offset-1">{validationBlockedLabel.toUpperCase()}</span>
+                                </button>
+                            )}
+                            {account.needs_reauth && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        window.dispatchEvent(new CustomEvent('shield:open-reauth-modal', { detail: { email: account.email } }));
+                                    }}
+                                    className="px-1.5 py-0.5 rounded-md text-[9px] font-bold flex items-center gap-1 shadow-sm border cursor-pointer transition-colors"
+                                    style={{
+                                        backgroundColor: 'var(--color-badge-bg)',
+                                        borderColor: 'var(--color-badge-border)',
+                                        color: 'var(--color-accent)',
+                                    }}
+                                    title={t('accounts.needs_reauth_tooltip', 'Missing auth/aicode scope required by Antigravity v2.40+. Click to re-login (open in browser or copy URL).')}
+                                >
+                                    <LogIn className="w-2.5 h-2.5" />
+                                    <span className="underline decoration-dotted underline-offset-1">{t('accounts.relogin_badge', 'RE-LOGIN').toUpperCase()}</span>
                                 </button>
                             )}
                             {isExhausted && (

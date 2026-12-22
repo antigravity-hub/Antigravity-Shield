@@ -1575,6 +1575,8 @@ pub fn upsert_account(
                     account.validation_blocked_until = None;
                     account.validation_blocked_reason = None;
                     account.validation_url = None;
+                    account.needs_reauth = false;
+                    account.needs_reauth_reason = None;
                 }
                 account.update_last_used();
                 save_account(&account)?;
@@ -2691,6 +2693,37 @@ pub fn export_accounts() -> Result<Vec<(String, String)>, String> {
     Ok(exports)
 }
 
+/// Updates and persists `needs_reauth` based on the live `auth/aicode` scope probe.
+async fn sync_aicode_scope_status(account: &mut Account, access_token: &str) {
+    match modules::quota::check_aicode_scope(access_token, Some(&account.id)).await {
+        Some(false) => {
+            let changed = !account.needs_reauth
+                || account.needs_reauth_reason.as_deref() != Some("missing_aicode_scope");
+            if changed {
+                modules::logger::log_warn(&format!(
+                    "⚠️ [{}] OAuth token lacks auth/aicode scope (Antigravity v2.40+ requires one-time re-login).",
+                    account.email
+                ));
+                account.needs_reauth = true;
+                account.needs_reauth_reason = Some("missing_aicode_scope".to_string());
+                let _ = save_account(account);
+            }
+        }
+        Some(true) => {
+            if account.needs_reauth {
+                modules::logger::log_info(&format!(
+                    "✅ [{}] OAuth auth/aicode scope verified; clearing needs_reauth flag.",
+                    account.email
+                ));
+                account.needs_reauth = false;
+                account.needs_reauth_reason = None;
+                let _ = save_account(account);
+            }
+        }
+        None => {}
+    }
+}
+
 /// Quota query with retry (moved from commands to modules for reuse)
 pub async fn fetch_quota_with_retry(account: &mut Account) -> crate::error::AppResult<QuotaData> {
     use crate::error::AppError;
@@ -2901,6 +2934,7 @@ pub async fn fetch_quota_with_retry(account: &mut Account) -> crate::error::AppR
                         if is_currently_blocked {
                             account.validation_blocked = true;
                         }
+                        sync_aicode_scope_status(account, &new_token.access_token).await;
                         return Ok(q);
                     }
                     Err(e) => {
@@ -2933,6 +2967,8 @@ pub async fn fetch_quota_with_retry(account: &mut Account) -> crate::error::AppR
                 // Keep in-memory reference synchronized with the block established during fetch
                 account.validation_blocked = true;
             }
+            let current_token = account.token.access_token.clone();
+            sync_aicode_scope_status(account, &current_token).await;
             Ok(q)
         }
         Err(e) => {
