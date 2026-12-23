@@ -450,18 +450,17 @@ fn oauth_success_html() -> &'static str {
             align-items: center;
             justify-content: center;
             gap: 10px;
-            padding: 12px 26px;
-            background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(16, 185, 129, 0.38));
-            border: 1.5px solid rgba(56, 189, 248, 0.55);
+            padding: 12px 24px;
+            background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(16, 185, 129, 0.22));
+            border: 1.5px solid rgba(56, 189, 248, 0.42);
             border-radius: 9999px;
-            color: #ffffff;
+            color: #e2e8f0;
             font-family: inherit;
             font-size: 13.5px;
-            font-weight: 700;
-            cursor: pointer;
-            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), 0 0 20px rgba(56, 189, 248, 0.25);
-            pointer-events: auto;
+            font-weight: 600;
+            cursor: default;
+            user-select: none;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45), 0 0 18px rgba(56, 189, 248, 0.16);
         }
 
         .shortcut-pill {
@@ -561,15 +560,11 @@ fn oauth_success_html() -> &'static str {
             to { opacity: 1; transform: translateY(0); }
         }
 
-        .close-tab-btn:hover {
-            background: linear-gradient(135deg, rgba(56, 189, 248, 0.45), rgba(16, 185, 129, 0.55));
-            border-color: rgba(56, 189, 248, 0.85);
-            transform: translateY(-2px) scale(1.02);
-            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.6), 0 0 30px rgba(56, 189, 248, 0.45);
-        }
-
-        .close-tab-btn:active {
-            transform: translateY(0) scale(0.98);
+        .shortcut-hint-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
         }
 
         @keyframes strokeDraw {
@@ -655,7 +650,7 @@ fn oauth_success_html() -> &'static str {
                 </div>
                 <div class="timer-label">
                     <span class="timer-pulse"></span>
-                    <span>Auto-closing in 3s &bull; بستن خودکار در ۳ ثانیه...</span>
+                    <span>Returning to app &bull; در حال بازگشت به برنامه...</span>
                 </div>
             </div>
 
@@ -674,14 +669,14 @@ fn oauth_success_html() -> &'static str {
         <div class="final-title-fa">احراز هویت با موفقیت انجام شد</div>
         <div class="final-hint-en">Account connected to Antigravity Shield successfully.<br>You can safely close this browser tab now.</div>
         <div class="final-hint-fa">اکانت با موفقیت به Antigravity Shield متصل گردید.<br>اکنون می‌توانید این برگه را با خیال راحت ببندید.</div>
-        <button class="close-tab-btn" onclick="tryCloseTab()" id="closeTabBtn">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-            <span>Close Tab &bull; بستن این برگه</span>
+        <div class="close-tab-btn shortcut-hint-row" id="closeShortcutHint">
+            <span>Press</span>
             <kbd class="shortcut-pill" id="shortcutPill">Ctrl + W</kbd>
-        </button>
-        <div class="browser-notice" id="browserNotice" style="display: none;">
-            <div class="notice-en">Browser security policy prevents automatic script closure.<br>Please press <kbd id="shortcutNoticeKbd">Ctrl + W</kbd> or click <b>&times;</b> on the tab bar.</div>
-            <div class="notice-fa">مرورگر به دلایل امنیتی اجازه بستن خودکار برگه را نمی‌دهد.<br>لطفاً کلیدهای <kbd id="shortcutNoticeKbdFa">Ctrl + W</kbd> را فشار دهید یا ضربدر <b>&times;</b> بالای برگه را بزنید.</div>
+            <span>to close &bull; برای بستن برگه بزنید</span>
+        </div>
+        <div class="browser-notice" id="browserNotice" style="display: block;">
+            <div class="notice-en">Browsers block scripts from closing tabs opened by desktop apps.<br>Press <kbd id="shortcutNoticeKbd">Ctrl + W</kbd> or click <b>&times;</b> on the tab bar.</div>
+            <div class="notice-fa">مرورگر به دلایل امنیتی اجازه بستن خودکار برگه را نمی‌دهد.<br>کلیدهای <kbd id="shortcutNoticeKbdFa">Ctrl + W</kbd> را فشار دهید یا ضربدر <b>&times;</b> بالای برگه را بزنید.</div>
         </div>
     </div>
 
@@ -950,7 +945,6 @@ fn oauth_success_html() -> &'static str {
             }
         }, 1000);
 
-        let closeAttempts = 0;
         function setupPlatformShortcut() {
             const isMac = navigator.platform && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
             const keyStr = isMac ? '⌘ + W' : 'Ctrl + W';
@@ -963,26 +957,13 @@ fn oauth_success_html() -> &'static str {
         }
 
         function tryCloseTab() {
-            closeAttempts++;
             if (window.opener) {
                 try {
                     window.opener.postMessage({ type: 'oauth-success', message: 'login success' }, '*');
                 } catch (e) {}
             }
-            try { window.open('', '_self', ''); window.close(); } catch (e) {}
+            // Best-effort only: browsers allow window.close() solely for script-opened windows.
             try { window.close(); } catch (e) {}
-            try { self.close(); } catch (e) {}
-
-            // In modern browsers, scripts are blocked from closing windows they didn't open.
-            // If the tab is still open after 150ms, display the keyboard shortcut notice.
-            setTimeout(() => {
-                const notice = document.getElementById('browserNotice');
-                if (notice) notice.style.display = 'block';
-                // If user clicks a second time, navigate to about:blank to at least blank the tab
-                if (closeAttempts >= 2) {
-                    try { window.location.replace('about:blank'); } catch (e) {}
-                }
-            }, 150);
         }
 
         document.addEventListener('keydown', (e) => {
