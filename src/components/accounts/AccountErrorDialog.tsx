@@ -5,7 +5,7 @@
 import {
     Ban, Lock, Clock, ExternalLink, Copy, FileText, Terminal,
     ChevronDown, ChevronRight, BookOpen, Sparkles, Send, QrCode,
-    Globe, MapPin, CreditCard, KeyRound, RotateCcw, ShieldAlert
+    Globe, MapPin, CreditCard, KeyRound, RotateCcw, ShieldAlert, RefreshCw
 } from 'lucide-react';
 import { QRCode } from 'antd';
 import { Account } from '../../types/account';
@@ -17,6 +17,8 @@ import { useTranslation, Trans } from 'react-i18next';
 import ModalDialog from '../common/ModalDialog';
 import { useState } from 'react';
 import { showToast } from '../common/ToastContainer';
+import { useValidationUrlActions } from '../../hooks/useValidationUrlActions';
+import { resolveFreshValidationUrl } from '../../utils/validationUrlResolver';
 
 interface AccountErrorDialogProps {
     account: Account | null;
@@ -29,6 +31,9 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
     const [showGuide, setShowGuide] = useState(false);
     const [showPdfGuide, setShowPdfGuide] = useState(!directUrl);
     const [showQrCode, setShowQrCode] = useState(false);
+    const [resolvedQrUrl, setResolvedQrUrl] = useState<string | null>(null);
+    const [isQrRefreshing, setIsQrRefreshing] = useState(false);
+    const { isActionBusy, handleCopyValidationUrl, handleOpenValidationUrl } = useValidationUrlActions();
     const { t } = useTranslation();
     if (!account) return null;
 
@@ -392,28 +397,71 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
                                     <div className="pt-0.5 flex flex-wrap gap-2">
                                         <button
                                             type="button"
-                                            onClick={() => openExternalUrl(actionUrl)}
-                                            className="flex-1 min-w-[120px] flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all shadow-md active:scale-[0.98] cursor-pointer"
+                                            disabled={!classified.isAppeal && isActionBusy(account.id, 'open')}
+                                            onClick={() => {
+                                                if (classified.isAppeal) {
+                                                    void openExternalUrl(actionUrl);
+                                                } else {
+                                                    void handleOpenValidationUrl(account, actionUrl);
+                                                }
+                                            }}
+                                            className="flex-1 min-w-[120px] flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg transition-all shadow-md active:scale-[0.98] cursor-pointer"
                                         >
-                                            <ExternalLink className="w-3.5 h-3.5" />
+                                            {!classified.isAppeal && isActionBusy(account.id, 'open') ? (
+                                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <ExternalLink className="w-3.5 h-3.5" />
+                                            )}
                                             <span>{actionLabel || t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => setShowQrCode(!showQrCode)}
+                                            onClick={() => {
+                                                const nextOpen = !showQrCode;
+                                                setShowQrCode(nextOpen);
+                                                if (nextOpen && !classified.isAppeal) {
+                                                    setResolvedQrUrl(actionUrl);
+                                                    setIsQrRefreshing(true);
+                                                    void resolveFreshValidationUrl(account, actionUrl)
+                                                        .then((res) => {
+                                                            if (res.status === 'healthy') {
+                                                                showToast(t('accounts.verification_cleared', 'Account verified and unlocked!'), 'success');
+                                                                setShowQrCode(false);
+                                                            } else if (res.url) {
+                                                                setResolvedQrUrl(res.url);
+                                                            }
+                                                        })
+                                                        .finally(() => setIsQrRefreshing(false));
+                                                }
+                                            }}
                                             className="flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-bold bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-200 rounded-lg border border-blue-300 dark:border-blue-700 transition-all active:scale-[0.98] cursor-pointer"
                                             title={t('accounts.scan_with_phone_tooltip', 'Show QR code to scan with another mobile phone')}
                                         >
-                                            <QrCode className="w-3.5 h-3.5" />
+                                            {isQrRefreshing ? (
+                                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <QrCode className="w-3.5 h-3.5" />
+                                            )}
                                             <span>{showQrCode ? t('common.hide_qr', 'Hide QR') : t('accounts.scan_qr_btn', 'Scan with Phone')}</span>
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => handleCopyUrl(actionUrl)}
-                                            className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-bold bg-white dark:bg-base-300 hover:bg-gray-100 dark:hover:bg-base-200 text-gray-800 dark:text-gray-200 rounded-lg border border-gray-200 dark:border-gray-700 transition-all active:scale-[0.98] cursor-pointer"
+                                            disabled={!classified.isAppeal && isActionBusy(account.id, 'copy')}
+                                            onClick={() => {
+                                                if (classified.isAppeal) {
+                                                    handleCopyUrl(actionUrl);
+                                                } else {
+                                                    void handleCopyValidationUrl(account, actionUrl);
+                                                }
+                                            }}
+                                            className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-bold bg-white dark:bg-base-300 hover:bg-gray-100 dark:hover:bg-base-200 disabled:opacity-60 text-gray-800 dark:text-gray-200 rounded-lg border border-gray-200 dark:border-gray-700 transition-all active:scale-[0.98] cursor-pointer"
                                             title={t('accounts.copy_validation_url', 'Copy Validation URL')}
                                         >
-                                            <Copy className="w-3.5 h-3.5" />
+                                            {!classified.isAppeal && isActionBusy(account.id, 'copy') ? (
+                                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <Copy className="w-3.5 h-3.5" />
+                                            )}
                                         </button>
                                     </div>
 
@@ -421,7 +469,7 @@ export default function AccountErrorDialog({ account, onClose }: AccountErrorDia
                                     {showQrCode && (
                                         <div className="mt-3 p-4 bg-white dark:bg-base-100 rounded-xl border border-blue-200 dark:border-blue-800/60 flex flex-col items-center justify-center gap-2.5 shadow-sm">
                                             <div className="p-2.5 rounded-lg shadow-inner border border-gray-100 dark:border-gray-800" style={{ backgroundColor: '#ffffff' }}>
-                                                <QRCode value={actionUrl} size={220} errorLevel="L" bordered={false} color="#000000" bgColor="#ffffff" />
+                                                <QRCode value={classified.isAppeal ? actionUrl : (resolvedQrUrl || actionUrl)} size={220} errorLevel="L" bordered={false} color="#000000" bgColor="#ffffff" />
                                             </div>
                                             <p className="text-[11px] text-gray-600 dark:text-gray-300 text-center max-w-xs font-medium">
                                                 {t('accounts.scan_with_phone_hint', 'Scan this QR code with the camera on another mobile phone to verify. Using mobile data (4G/5G) avoids desktop IP blocks.')}

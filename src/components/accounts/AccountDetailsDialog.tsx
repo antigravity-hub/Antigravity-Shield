@@ -3,14 +3,15 @@
  * Repository: https://github.com/antigravity-hub/Antigravity-Shield
  */
 import { useState } from 'react';
-import { X, Clock, AlertCircle, Bot, Lock, ExternalLink } from 'lucide-react';
+import { X, Clock, AlertCircle, Bot, Lock, ExternalLink, RefreshCw } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Account } from '../../types/account';
 import { formatDate } from '../../utils/format';
 import { useTranslation } from 'react-i18next';
 import { MODEL_CONFIG, sortModels } from '../../config/modelConfig';
 import { safeQuotaPercentage } from '../../utils/quota';
-import { extractAccountValidationUrl, openExternalUrl } from '../../utils/guideOpener';
+import { extractAccountValidationUrl } from '../../utils/guideOpener';
+import { useValidationUrlActions } from '../../hooks/useValidationUrlActions';
 
 interface AccountDetailsDialogProps {
     account: Account | null;
@@ -21,6 +22,7 @@ interface AccountDetailsDialogProps {
 export default function AccountDetailsDialog({ account, onClose, onViewError }: AccountDetailsDialogProps) {
     const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState<'basic' | 'detailed'>('basic');
+    const { isActionBusy, handleOpenValidationUrl } = useValidationUrlActions();
     if (!account) return null;
 
     const validationUrl = extractAccountValidationUrl(account);
@@ -91,11 +93,16 @@ export default function AccountDetailsDialog({ account, onClose, onViewError }: 
                                     {validationUrl && (
                                         <button
                                             type="button"
-                                            onClick={() => openExternalUrl(validationUrl)}
-                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm shadow-blue-500/20 transition-all active:scale-95 cursor-pointer"
+                                            disabled={isActionBusy(account.id, 'open')}
+                                            onClick={() => void handleOpenValidationUrl(account, validationUrl)}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg shadow-sm shadow-blue-500/20 transition-all active:scale-95 cursor-pointer"
                                             title={t('accounts.verify_in_browser_tooltip', 'Open Google verification session in browser')}
                                         >
-                                            <ExternalLink size={12} />
+                                            {isActionBusy(account.id, 'open') ? (
+                                                <RefreshCw size={12} className="animate-spin" />
+                                            ) : (
+                                                <ExternalLink size={12} />
+                                            )}
                                             <span>{t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
                                         </button>
                                     )}

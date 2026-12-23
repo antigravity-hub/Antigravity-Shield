@@ -65,6 +65,7 @@ import HelpTooltip from '../common/HelpTooltip';
 import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl, isAccountTosViolation } from '../../utils/guideOpener';
 import { copyToClipboard } from '../../utils/clipboard';
 import { showToast } from '../common/ToastContainer';
+import { useValidationUrlActions } from '../../hooks/useValidationUrlActions';
 
 
 // ============================================================================
@@ -359,6 +360,7 @@ function AccountRowContent({
     const exhaustionKind = getAccountExhaustionKind(account);
     const isExhausted = exhaustionKind !== 'none';
     const validationBlockedLabel = getValidationBlockedStatusLabel(account.validation_blocked_reason, t);
+    const { isActionBusy, handleCopyValidationUrl, handleOpenValidationUrl } = useValidationUrlActions();
 
     // Custom label editing state
     const [isEditingLabel, setIsEditingLabel] = useState(false);
@@ -818,14 +820,19 @@ function AccountRowContent({
                                 <>
                                     <button
                                         type="button"
+                                        disabled={isActionBusy(account.id, 'open')}
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            openExternalUrl(validationUrl!);
+                                            void handleOpenValidationUrl(account, validationUrl);
                                         }}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-md shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-md shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
                                         title={t('accounts.verify_in_browser_tooltip', 'Open Google verification session in browser')}
                                     >
-                                        <ExternalLink className="w-3 h-3" />
+                                        {isActionBusy(account.id, 'open') ? (
+                                            <RefreshCw className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                            <ExternalLink className="w-3 h-3" />
+                                        )}
                                         <span>{t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
                                     </button>
                                     <button
@@ -842,15 +849,19 @@ function AccountRowContent({
                                     </button>
                                     <button
                                         type="button"
+                                        disabled={isActionBusy(account.id, 'copy')}
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            copyToClipboard(validationUrl!);
-                                            showToast(t('accounts.validation_url_copied', 'Verification link copied to clipboard'), 'success');
+                                            void handleCopyValidationUrl(account, validationUrl);
                                         }}
-                                        className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 rounded-md transition-colors cursor-pointer shrink-0"
+                                        className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 disabled:opacity-60 rounded-md transition-colors cursor-pointer shrink-0"
                                         title={t('accounts.copy_validation_url', 'Copy Verification Link')}
                                     >
-                                        <Copy className="w-3 h-3" />
+                                        {isActionBusy(account.id, 'copy') ? (
+                                            <RefreshCw className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                            <Copy className="w-3 h-3" />
+                                        )}
                                     </button>
                                 </>
                             ) : null}

@@ -19,10 +19,10 @@ import {
     MessageSquare,
     ShieldAlert
 } from 'lucide-react';
-import { openVerificationGuide, openExternalUrl, cleanValidationUrl } from '../../utils/guideOpener';
+import { openVerificationGuide, openExternalUrl } from '../../utils/guideOpener';
+import { resolveFreshValidationUrl } from '../../utils/validationUrlResolver';
 import { detectVerificationKind, VerificationKind } from '../../utils/errorClassifier';
 import { copyToClipboard } from '../../utils/clipboard';
-import { recheckAccount } from '../../services/accountService';
 import { useAccountStore } from '../../stores/useAccountStore';
 import { showToast } from './ToastContainer';
 
@@ -40,13 +40,17 @@ export const VerificationQrModal: React.FC = () => {
     const [isFreshLink, setIsFreshLink] = useState<boolean>(false);
     const [refreshError, setRefreshError] = useState<string | null>(null);
 
-    const refreshVerificationUrl = useCallback(async (accountId: string, silent = false) => {
+    const refreshVerificationUrl = useCallback(async (accountId: string, silent = false, fallbackUrl?: string | null) => {
         setIsRefreshing(true);
         setRefreshError(null);
         try {
-            const res = await recheckAccount(accountId);
-            if (res.verdict === 'healthy' || res.probe?.healthy) {
-                await useAccountStore.getState().fetchAccounts();
+            const account = useAccountStore.getState().accounts.find((a) => a.id === accountId);
+            const res = await resolveFreshValidationUrl(
+                { id: accountId, validation_blocked_until: account?.validation_blocked_until },
+                fallbackUrl ?? null,
+                { force: !silent }
+            );
+            if (res.status === 'healthy') {
                 showToast(
                     t('accounts.verification_cleared', 'Account verified and unlocked!'),
                     'success'
@@ -54,9 +58,8 @@ export const VerificationQrModal: React.FC = () => {
                 setIsOpen(false);
                 return;
             }
-            if (res.probe?.url) {
-                const freshUrl = cleanValidationUrl(res.probe.url);
-                setModalData((prev) => (prev ? { ...prev, url: freshUrl } : prev));
+            if (res.status === 'ready' && res.url) {
+                setModalData((prev) => (prev ? { ...prev, url: res.url! } : prev));
                 setIsFreshLink(true);
                 if (!silent) {
                     showToast(
@@ -66,7 +69,7 @@ export const VerificationQrModal: React.FC = () => {
                 }
             } else if (!silent) {
                 setRefreshError(
-                    t('accounts.validation_url_refresh_empty', 'No new link returned by Google. Try Method 2 below.')
+                    res.error || t('accounts.validation_url_refresh_empty', 'No new link returned by Google. Try Method 2 below.')
                 );
             }
         } catch (err: any) {
@@ -89,7 +92,7 @@ export const VerificationQrModal: React.FC = () => {
                 setRefreshError(null);
                 setIsOpen(true);
                 if (customEvent.detail.accountId) {
-                    void refreshVerificationUrl(customEvent.detail.accountId, true);
+                    void refreshVerificationUrl(customEvent.detail.accountId, true, customEvent.detail.url);
                 }
             }
         };
@@ -324,7 +327,7 @@ export const VerificationQrModal: React.FC = () => {
                                 <button
                                     type="button"
                                     disabled={isRefreshing}
-                                    onClick={() => void refreshVerificationUrl(modalData.accountId!, false)}
+                                    onClick={() => void refreshVerificationUrl(modalData.accountId!, false, modalData.url)}
                                     className="flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-60 text-gray-800 dark:text-gray-200 rounded-xl transition-all border border-gray-200 dark:border-gray-700 active:scale-95 cursor-pointer"
                                 >
                                     <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />

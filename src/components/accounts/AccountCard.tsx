@@ -19,6 +19,7 @@ import { getAccountExhaustionKind, getAccountFiveHourReset, isHydrogenOnlyTier, 
 import { openVerificationGuide, openVerificationQrModal, openExternalUrl, extractAccountValidationUrl, isAccountTosViolation } from '../../utils/guideOpener';
 import { copyToClipboard } from '../../utils/clipboard';
 import { showToast } from '../common/ToastContainer';
+import { useValidationUrlActions } from '../../hooks/useValidationUrlActions';
 
 interface AccountCardProps {
     account: Account;
@@ -60,6 +61,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
     const exhaustionKind = getAccountExhaustionKind(account);
     const isExhausted = exhaustionKind !== 'none';
     const validationBlockedLabel = getValidationBlockedStatusLabel(account.validation_blocked_reason, t);
+    const { isActionBusy, handleCopyValidationUrl, handleOpenValidationUrl } = useValidationUrlActions();
 
     const isPlatformActive = isTargetActiveForAccount(account.id, 'platform');
     const isIdeActive = isTargetActiveForAccount(account.id, 'ide');
@@ -557,14 +559,19 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                         <>
                                             <button
                                                 type="button"
+                                                disabled={isActionBusy(account.id, 'open')}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    openExternalUrl(validationUrl!);
+                                                    void handleOpenValidationUrl(account, validationUrl);
                                                 }}
-                                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer"
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg shadow-sm shadow-blue-500/20 transition-all duration-200 active:scale-95 cursor-pointer"
                                                 title={t('accounts.verify_in_browser_tooltip', 'Open Google verification session in browser')}
                                             >
-                                                <ExternalLink className="w-3.5 h-3.5" />
+                                                {isActionBusy(account.id, 'open') ? (
+                                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                                ) : (
+                                                    <ExternalLink className="w-3.5 h-3.5" />
+                                                )}
                                                 <span>{t('accounts.verify_in_browser_btn', 'Verify in Browser')}</span>
                                             </button>
                                             <button
@@ -581,15 +588,19 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                             </button>
                                             <button
                                                 type="button"
+                                                disabled={isActionBusy(account.id, 'copy')}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    copyToClipboard(validationUrl!);
-                                                    showToast(t('accounts.validation_url_copied', 'Verification link copied to clipboard'), 'success');
+                                                    void handleCopyValidationUrl(account, validationUrl);
                                                 }}
-                                                className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 rounded-lg transition-colors cursor-pointer"
+                                                className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-amber-500/20 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
                                                 title={t('accounts.copy_validation_url', 'Copy Verification Link')}
                                             >
-                                                <Copy className="w-3.5 h-3.5" />
+                                                {isActionBusy(account.id, 'copy') ? (
+                                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                                ) : (
+                                                    <Copy className="w-3.5 h-3.5" />
+                                                )}
                                             </button>
                                         </>
                                     ) : null}
