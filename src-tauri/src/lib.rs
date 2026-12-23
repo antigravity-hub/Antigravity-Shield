@@ -548,6 +548,10 @@ pub fn run() {
             modules::brain_scanner::start_live_watcher(Some(app.handle().clone()));
             info!("Real-time Brain transcript watcher initialized.");
 
+            // Start language-server crash-loop guardian (orphan cleanup + consolidated alert)
+            modules::ls_guardian::start_ls_guardian(Some(app.handle().clone()));
+            info!("Language server guardian initialized.");
+
             // Start autonomous background updater for Antigravity Toolkit Extension (Startup + every 6h)
             modules::ide_scanner::start_toolkit_auto_updater(Some(app.handle().clone()));
             info!("Autonomous Toolkit Extension background updater initialized (Startup + 6h cycle).");

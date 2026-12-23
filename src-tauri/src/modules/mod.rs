@@ -60,4 +60,5 @@ pub mod patcher;
 pub mod rtl_sentinel;
 pub mod platform_cdp;
 pub mod session_watchdog;
+pub mod ls_guardian;
 pub use patcher::*;
