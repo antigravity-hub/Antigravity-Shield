@@ -123,7 +123,7 @@ export const ProxyRoutingTab: React.FC<ProxyRoutingTabProps> = ({
                         <BrainCircuit size={18} style={{ color: 'var(--color-accent)' }} />
                         <div>
                             <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                                {t('proxy.routing.model_routing_presets_amp_alia', "Model Routing Presets &amp; Alias Normalizer")}
+                                {t('proxy.routing.model_routing_presets_amp_alia', "Model Routing Presets & Alias Normalizer")}
                             </h3>
                             <p className="text-xs text-gray-500 dark:text-gray-400">
                                 {t('proxy.routing.normalize_incoming_model_names', "Normalize incoming model names from Cursor and CLI clients to active upstream Google models.")}
@@ -219,7 +219,7 @@ export const ProxyRoutingTab: React.FC<ProxyRoutingTabProps> = ({
                         placeholder={t('proxy.routing.request_model_name_e_g_my_cust', "Request Model Name (e.g. my-custom-model)")}
                         className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-gray-300 dark:border-slate-800 bg-white dark:bg-[#0c100e] text-xs text-gray-900 dark:text-gray-100 focus:outline-none"
                     />
-                    <span className="text-gray-400 font-mono text-xs">{t('proxy.routing.rarr', "&rarr;")}</span>
+                    <span className="text-gray-400 font-mono text-xs">{t('proxy.routing.rarr', "→")}</span>
                     <input
                         type="text"
                         value={newMappingValue}
@@ -341,7 +341,7 @@ export const ProxyRoutingTab: React.FC<ProxyRoutingTabProps> = ({
                                 {item.from}
                             </div>
                             <div className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 pt-0.5">
-                                {t('proxy.routing.rarr_2', "&rarr;")} {item.to}
+                                {t('proxy.routing.rarr_2', "→")} {item.to}
                             </div>
                             <div className="text-[10px] text-gray-400 pt-1 truncate">{item.note}</div>
                         </div>
@@ -354,7 +354,7 @@ export const ProxyRoutingTab: React.FC<ProxyRoutingTabProps> = ({
                 <div className="p-4 border-b border-gray-100 dark:border-slate-800/80 flex items-center justify-between">
                     <h4 className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
                         <Code size={16} style={{ color: 'var(--color-accent)' }} />
-                        {t('proxy.routing.supported_models_directory_amp', "Supported Models Directory &amp; Code Generator")}
+                        {t('proxy.routing.supported_models_directory_amp', "Supported Models Directory & Code Generator")}
                     </h4>
 
                     {/* Protocol Selector */}

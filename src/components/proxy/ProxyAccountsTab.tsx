@@ -165,7 +165,7 @@ export const ProxyAccountsTab: React.FC<ProxyAccountsTabProps> = ({
                     <div className="flex items-center gap-2">
                         <Clock size={16} className={activeCooldowns.length > 0 ? 'text-amber-500 animate-pulse' : 'text-gray-400'} />
                         <h3 className="text-sm font-bold text-gray-900 dark:text-base-content">
-                            {t('proxy.accounts.active_cooldown_pool_amp_count', "Active Cooldown Pool &amp; Countdown Timers")}
+                            {t('proxy.accounts.active_cooldown_pool_amp_count', "Active Cooldown Pool & Countdown Timers")}
                         </h3>
                     </div>
                     <span className="text-[11px] text-gray-400">
@@ -358,7 +358,7 @@ export const ProxyAccountsTab: React.FC<ProxyAccountsTabProps> = ({
                     <div className="flex items-center gap-2">
                         <Sliders size={16} style={{ color: 'var(--color-accent)' }} />
                         <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                            {t('proxy.accounts.rotation_amp_sticky_session_po', "Rotation &amp; Sticky Session Policies")}
+                            {t('proxy.accounts.rotation_amp_sticky_session_po', "Rotation & Sticky Session Policies")}
                         </h3>
                     </div>
 

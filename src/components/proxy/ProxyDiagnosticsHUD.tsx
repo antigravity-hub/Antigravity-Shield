@@ -167,7 +167,7 @@ export const ProxyDiagnosticsHUD: React.FC<ProxyDiagnosticsHUDProps> = ({
                             {healthStatus === 'ok' ? (
                                 <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                                    {t('proxy.diagnostics.healthy_amp_responsive', "Healthy &amp; Responsive")}
+                                    {t('proxy.diagnostics.healthy_amp_responsive', "Healthy & Responsive")}
                                 </span>
                             ) : (
                                 <span className="text-gray-400 flex items-center gap-1.5">
@@ -396,7 +396,7 @@ export const ProxyDiagnosticsHUD: React.FC<ProxyDiagnosticsHUDProps> = ({
                     <div className="flex items-center gap-2">
                         <Terminal size={16} style={{ color: 'var(--color-accent)' }} />
                         <h4 className="text-xs font-bold text-gray-900 dark:text-gray-100 uppercase tracking-wider">
-                            {t('proxy.diagnostics.live_gateway_traffic_amp_reque', "Live Gateway Traffic &amp; Request Logs")}
+                            {t('proxy.diagnostics.live_gateway_traffic_amp_reque', "Live Gateway Traffic & Request Logs")}
                         </h4>
                     </div>
                     <span className="text-[11px] font-mono text-gray-400">

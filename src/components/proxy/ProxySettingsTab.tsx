@@ -115,7 +115,7 @@ export const ProxySettingsTab: React.FC<ProxySettingsTabProps> = ({
                 <div className="flex items-center gap-2">
                     <Settings size={18} style={{ color: 'var(--color-accent)' }} />
                     <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                        {t('proxy.settings.core_network_amp_listener_conf', "Core Network &amp; Listener Configuration")}
+                        {t('proxy.settings.core_network_amp_listener_conf', "Core Network & Listener Configuration")}
                     </h3>
                 </div>
 
@@ -194,7 +194,7 @@ export const ProxySettingsTab: React.FC<ProxySettingsTabProps> = ({
                 <div className="flex items-center gap-2">
                     <Shield size={18} style={{ color: 'var(--color-accent)' }} />
                     <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                        {t('proxy.settings.authentication_amp_access_cont', "Authentication &amp; Access Control")}
+                        {t('proxy.settings.authentication_amp_access_cont', "Authentication & Access Control")}
                     </h3>
                 </div>
 
@@ -249,7 +249,7 @@ export const ProxySettingsTab: React.FC<ProxySettingsTabProps> = ({
                             </div>
                         )}
                         <p className="text-[10px] text-gray-400">
-                            {t('proxy.settings.required_in_authorization_bear', "Required in Authorization: Bearer &lt;key&gt; header when auth is enabled.")}
+                            {t('proxy.settings.required_in_authorization_bear', "Required in Authorization: Bearer <key> header when auth is enabled.")}
                         </p>
                     </div>
 
@@ -313,7 +313,7 @@ export const ProxySettingsTab: React.FC<ProxySettingsTabProps> = ({
                         <Globe size={18} className="text-amber-500" />
                         <div>
                             <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                                {t('proxy.settings.cloudflared_zero_trust_tunnel_', "Cloudflared Zero-Trust Tunnel (Egress &amp; Remote Access)")}
+                                {t('proxy.settings.cloudflared_zero_trust_tunnel_', "Cloudflared Zero-Trust Tunnel (Egress & Remote Access)")}
                             </h3>
                             <p className="text-xs text-gray-500 dark:text-gray-400">
                                 {t('proxy.settings.securely_expose_your_local_pro', "Securely expose your local proxy to your mobile devices or remote servers without opening router ports.")}

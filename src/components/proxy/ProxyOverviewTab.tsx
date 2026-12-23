@@ -183,7 +183,7 @@ export const ProxyOverviewTab: React.FC<ProxyOverviewTabProps> = ({
                             <div className="bg-gray-50/80 dark:bg-[#141916] p-3 rounded-xl border border-gray-100 dark:border-slate-800/80">
                                 <div className="text-[11px] text-gray-500 dark:text-gray-400">{t('proxy.overview.failover_latency', "Failover Latency")}</div>
                                 <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 pt-0.5">
-                                    {t('proxy.overview.lt_50ms', "&lt; 50ms")}
+                                    {t('proxy.overview.lt_50ms', "< 50ms")}
                                 </div>
                             </div>
                             <div className="bg-gray-50/80 dark:bg-[#141916] p-3 rounded-xl border border-gray-100 dark:border-slate-800/80">
@@ -289,7 +289,7 @@ export const ProxyOverviewTab: React.FC<ProxyOverviewTabProps> = ({
                                 {t('proxy.overview.cursor_ai_quick_setup', "Cursor AI Quick Setup")}
                             </h4>
                         </div>
-                        <span className="text-[10px] text-gray-400">{t('proxy.overview.settings_gt_models_gt_openai_a', "Settings &gt; Models &gt; OpenAI API Key")}</span>
+                        <span className="text-[10px] text-gray-400">{t('proxy.overview.settings_gt_models_gt_openai_a', "Settings > Models > OpenAI API Key")}</span>
                     </div>
                     <div className="bg-gray-900 text-gray-200 p-3 rounded-xl font-mono text-[11px] space-y-1 relative group">
                         <div className="text-gray-400"># Override OpenAI Base URL</div>
@@ -318,7 +318,7 @@ export const ProxyOverviewTab: React.FC<ProxyOverviewTabProps> = ({
                         <span className="text-[10px] text-gray-400">{t('proxy.overview.terminal_environment', "Terminal Environment")}</span>
                     </div>
                     <div className="bg-gray-900 text-gray-200 p-3 rounded-xl font-mono text-[11px] space-y-1 relative group">
-                        <div className="text-gray-400"># Export Anthropic URL &amp; Token</div>
+                        <div className="text-gray-400"># Export Anthropic URL & Token</div>
                         <div className="text-emerald-400 font-semibold truncate">
                             {t('proxy.overview.export_anthropic_base_url', "export ANTHROPIC_BASE_URL=\"")}{baseUrl}"
                         </div>
