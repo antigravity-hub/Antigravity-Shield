@@ -1575,6 +1575,14 @@ pub fn upsert_account(
                     account.validation_blocked_until = None;
                     account.validation_blocked_reason = None;
                     account.validation_url = None;
+                }
+                if account.needs_reauth
+                    && (refresh_token_changed || account.token.access_token != old_access_token)
+                {
+                    crate::modules::logger::log_info(&format!(
+                        "Clearing needs_reauth for {} due to explicit re-authentication",
+                        account.email
+                    ));
                     account.needs_reauth = false;
                     account.needs_reauth_reason = None;
                 }

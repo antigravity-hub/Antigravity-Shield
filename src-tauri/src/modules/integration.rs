@@ -114,21 +114,33 @@ impl SystemIntegration for DesktopIntegration {
             // because agy_ide.exe force-signs out the user and wipes the previous working keyring slot.
             let cached_missing_aicode = account.needs_reauth
                 && account.needs_reauth_reason.as_deref() == Some("missing_aicode_scope");
-            let missing_aicode = if cached_missing_aicode {
-                true
-            } else {
-                // Fail-open on network errors/timeouts so flaky connectivity never blocks switching.
-                match crate::modules::oauth::token_has_aicode_scope(&account.token.access_token).await {
-                    Ok(false) => {
+            let missing_aicode = match crate::modules::oauth::token_has_aicode_scope(&account.token.access_token).await {
+                Ok(true) => {
+                    if cached_missing_aicode {
+                        if let Ok(mut persisted) = crate::modules::account::load_account(&account.id) {
+                            persisted.needs_reauth = false;
+                            persisted.needs_reauth_reason = None;
+                            let _ = crate::modules::account::save_account(&persisted);
+                        }
+                        crate::modules::logger::log_info(&format!(
+                            "[Desktop] Self-healed stale needs_reauth flag for {} — live token now has auth/aicode scope.",
+                            account.email
+                        ));
+                    }
+                    false
+                }
+                Ok(false) => {
+                    if !cached_missing_aicode {
                         if let Ok(mut persisted) = crate::modules::account::load_account(&account.id) {
                             persisted.needs_reauth = true;
                             persisted.needs_reauth_reason = Some("missing_aicode_scope".to_string());
                             let _ = crate::modules::account::save_account(&persisted);
                         }
-                        true
                     }
-                    _ => false,
+                    true
                 }
+                // Fail-open on network errors unless we already have a cached missing-scope flag.
+                Err(_) => cached_missing_aicode,
             };
 
             if missing_aicode {
