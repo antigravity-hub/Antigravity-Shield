@@ -279,7 +279,7 @@ export default function ApiProxy() {
             const defaultProxy = {
                 enabled: true,
                 port: 8045,
-                api_key: 'sk-88d0a0c262754391bf7c1cc589d10cb2',
+                api_key: '',
                 auto_start: true,
                 request_timeout: 120,
                 enable_logging: true,
@@ -297,7 +297,7 @@ export default function ApiProxy() {
             };
             const safeProxy = Object.assign({}, defaultProxy, config?.proxy || {});
             if (!safeProxy.port) safeProxy.port = 8045;
-            if (!safeProxy.api_key) safeProxy.api_key = 'sk-88d0a0c262754391bf7c1cc589d10cb2';
+            if (!safeProxy.api_key) safeProxy.api_key = '';
             const safeConfig: AppConfig = {
                 ...config,
                 proxy: safeProxy as any,
@@ -746,7 +746,7 @@ print(response.choices[0].message.content)`;
                             <span>{t('proxy.header.title', { defaultValue: 'Antigravity Shield API Proxy' })}</span>
                         </h1>
                         <p className="text-xs text-gray-500 dark:text-gray-400 pt-0.5">
-                            {t('proxy.page.local_high_performance_ai_gate', "Local High-Performance AI Gateway with Zero-Leak Telemetry &amp; Universal Protocol Mapping")}
+                            {t('proxy.page.local_high_performance_ai_gate', "Local High-Performance AI Gateway with Zero-Leak Telemetry & Universal Protocol Mapping")}
                         </p>
                     </div>
 
