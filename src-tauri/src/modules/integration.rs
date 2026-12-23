@@ -27,6 +27,58 @@ pub struct DesktopIntegration {
     pub app_handle: tauri::AppHandle,
 }
 
+/// Pre-flight guard: verify `auth/aicode` scope before mutating any local credential store
+/// or launching Platform / IDE / CLI, since `agy` signs out personal consumer accounts lacking it.
+/// Self-heals stale `needs_reauth` flags when the live token already carries the scope.
+async fn ensure_aicode_scope_ready(
+    account: &crate::models::Account,
+    target_label: &str,
+) -> Result<(), String> {
+    let cached_missing_aicode = account.needs_reauth
+        && account.needs_reauth_reason.as_deref() == Some("missing_aicode_scope");
+    let missing_aicode =
+        match crate::modules::oauth::token_has_aicode_scope(&account.token.access_token).await {
+            Ok(true) => {
+                if cached_missing_aicode {
+                    if let Ok(mut persisted) = crate::modules::account::load_account(&account.id) {
+                        persisted.needs_reauth = false;
+                        persisted.needs_reauth_reason = None;
+                        let _ = crate::modules::account::save_account(&persisted);
+                    }
+                    crate::modules::logger::log_info(&format!(
+                        "[Desktop] Self-healed stale needs_reauth flag for {} — live token now has auth/aicode scope.",
+                        account.email
+                    ));
+                }
+                false
+            }
+            Ok(false) => {
+                if !cached_missing_aicode {
+                    if let Ok(mut persisted) = crate::modules::account::load_account(&account.id) {
+                        persisted.needs_reauth = true;
+                        persisted.needs_reauth_reason = Some("missing_aicode_scope".to_string());
+                        let _ = crate::modules::account::save_account(&persisted);
+                    }
+                }
+                true
+            }
+            Err(_) => cached_missing_aicode,
+        };
+
+    if missing_aicode {
+        crate::modules::logger::log_warn(&format!(
+            "[Desktop] Blocked {} switch to {} — OAuth token lacks required auth/aicode scope (one-time re-auth required).",
+            target_label, account.email
+        ));
+        return Err(format!(
+            "NEEDS_REAUTH_SCOPE:{}:{}:OAuth token lacks required aicode scope",
+            account.id, account.email
+        ));
+    }
+
+    Ok(())
+}
+
 impl SystemIntegration for DesktopIntegration {
     async fn on_account_switch(
         &self,
@@ -37,6 +89,9 @@ impl SystemIntegration for DesktopIntegration {
             "[Desktop] Executing system switch for: {} (target_ide: {:?})",
             account.email, target_ide
         ));
+
+        let preflight_target = target_ide.unwrap_or("ide");
+        ensure_aicode_scope_ready(account, preflight_target).await?;
 
         if target_ide == Some("agy") {
             let platform_running = process::is_antigravity_running(Some("platform"));
@@ -110,50 +165,6 @@ impl SystemIntegration for DesktopIntegration {
         // TARGET 1: ANTIGRAVITY IDE (Non-disruptive hot-swap, ZERO kill, ZERO restart)
         // ====================================================================
         if is_ide {
-            // Pre-flight gate: prevent injecting a token lacking `auth/aicode` scope,
-            // because agy_ide.exe force-signs out the user and wipes the previous working keyring slot.
-            let cached_missing_aicode = account.needs_reauth
-                && account.needs_reauth_reason.as_deref() == Some("missing_aicode_scope");
-            let missing_aicode = match crate::modules::oauth::token_has_aicode_scope(&account.token.access_token).await {
-                Ok(true) => {
-                    if cached_missing_aicode {
-                        if let Ok(mut persisted) = crate::modules::account::load_account(&account.id) {
-                            persisted.needs_reauth = false;
-                            persisted.needs_reauth_reason = None;
-                            let _ = crate::modules::account::save_account(&persisted);
-                        }
-                        crate::modules::logger::log_info(&format!(
-                            "[Desktop] Self-healed stale needs_reauth flag for {} — live token now has auth/aicode scope.",
-                            account.email
-                        ));
-                    }
-                    false
-                }
-                Ok(false) => {
-                    if !cached_missing_aicode {
-                        if let Ok(mut persisted) = crate::modules::account::load_account(&account.id) {
-                            persisted.needs_reauth = true;
-                            persisted.needs_reauth_reason = Some("missing_aicode_scope".to_string());
-                            let _ = crate::modules::account::save_account(&persisted);
-                        }
-                    }
-                    true
-                }
-                // Fail-open on network errors unless we already have a cached missing-scope flag.
-                Err(_) => cached_missing_aicode,
-            };
-
-            if missing_aicode {
-                crate::modules::logger::log_warn(&format!(
-                    "[Desktop] Blocked IDE switch to {} — OAuth token lacks required auth/aicode scope (one-time re-auth required).",
-                    account.email
-                ));
-                return Err(format!(
-                    "NEEDS_REAUTH_SCOPE:{}:{}:OAuth token lacks required aicode scope",
-                    account.id, account.email
-                ));
-            }
-
             crate::modules::logger::log_info(&format!(
                 "[Desktop] Executing non-disruptive hot-swap for IDE target: {} (proxy_active={})",
                 account.email, is_proxy_active
