@@ -997,12 +997,10 @@ function AccountRowContent({
             <td className={cn(
                 "px-1.5 py-1 text-center align-middle w-[210px] min-w-[205px] whitespace-nowrap transition-colors",
                 isAnyActive
-                    ? "bg-[#ecfdf5] dark:bg-[#07251e]"
-                    : isExhausted
-                        ? "bg-slate-50 dark:bg-[#0c1422]"
-                        : "bg-white dark:bg-base-100",
-                !isAnyActive && !isExhausted && "group-hover:bg-gray-50 dark:group-hover:bg-base-200",
-                isAnyActive && "group-hover:bg-emerald-50/80 dark:group-hover:bg-[#0a2f26]",
+                    ? "bg-[#ecfdf5] dark:bg-[#07251e] group-hover:bg-emerald-50/80 dark:group-hover:bg-[#0a2f26]"
+                    : (exhaustionKind === 'full' || exhaustionKind === 'five_hour' || account.validation_blocked || account.disabled || account.proxy_disabled)
+                        ? "bg-transparent"
+                        : "bg-white dark:bg-base-100 group-hover:bg-gray-50 dark:group-hover:bg-base-200",
                 isFamilyMember && "border-r-2 border-dashed border-[var(--color-badge-border)]",
                 isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
             )}>
