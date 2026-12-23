@@ -385,11 +385,12 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, is
                                         e.stopPropagation();
                                         window.dispatchEvent(new CustomEvent('shield:open-reauth-modal', { detail: { email: account.email } }));
                                     }}
-                                    className="px-1.5 py-0.5 rounded-md text-[9px] font-bold flex items-center gap-1 shadow-sm border cursor-pointer transition-colors"
+                                    className="px-1.5 py-0.5 rounded-md text-[9px] font-bold flex items-center gap-1 shadow-sm border cursor-pointer transition-colors animate-pulse hover:animate-none motion-reduce:animate-none"
                                     style={{
                                         backgroundColor: 'var(--color-badge-bg)',
                                         borderColor: 'var(--color-badge-border)',
                                         color: 'var(--color-accent)',
+                                        boxShadow: '0 0 8px var(--color-accent-glow)',
                                     }}
                                     title={t('accounts.needs_reauth_tooltip', 'Missing auth/aicode scope required by Antigravity v2.40+. Click to re-login (open in browser or copy URL).')}
                                 >
