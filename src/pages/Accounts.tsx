@@ -550,6 +550,9 @@ function Accounts() {
       await switchAccount(accountId, target);
       showToast(t("common.success"), "success");
     } catch (error) {
+      if (String(error).includes("NEEDS_REAUTH_SCOPE:")) {
+        return;
+      }
       console.error("[Accounts] Switch failed:", error);
       showToast(`${t("common.error")}: ${error}`, "error");
     } finally {

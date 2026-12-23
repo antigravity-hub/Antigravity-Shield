@@ -110,6 +110,38 @@ impl SystemIntegration for DesktopIntegration {
         // TARGET 1: ANTIGRAVITY IDE (Non-disruptive hot-swap, ZERO kill, ZERO restart)
         // ====================================================================
         if is_ide {
+            // Pre-flight gate: prevent injecting a token lacking `auth/aicode` scope,
+            // because agy_ide.exe force-signs out the user and wipes the previous working keyring slot.
+            let cached_missing_aicode = account.needs_reauth
+                && account.needs_reauth_reason.as_deref() == Some("missing_aicode_scope");
+            let missing_aicode = if cached_missing_aicode {
+                true
+            } else {
+                // Fail-open on network errors/timeouts so flaky connectivity never blocks switching.
+                match crate::modules::oauth::token_has_aicode_scope(&account.token.access_token).await {
+                    Ok(false) => {
+                        if let Ok(mut persisted) = crate::modules::account::load_account(&account.id) {
+                            persisted.needs_reauth = true;
+                            persisted.needs_reauth_reason = Some("missing_aicode_scope".to_string());
+                            let _ = crate::modules::account::save_account(&persisted);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            };
+
+            if missing_aicode {
+                crate::modules::logger::log_warn(&format!(
+                    "[Desktop] Blocked IDE switch to {} — OAuth token lacks required auth/aicode scope (one-time re-auth required).",
+                    account.email
+                ));
+                return Err(format!(
+                    "NEEDS_REAUTH_SCOPE:{}:{}:OAuth token lacks required aicode scope",
+                    account.id, account.email
+                ));
+            }
+
             crate::modules::logger::log_info(&format!(
                 "[Desktop] Executing non-disruptive hot-swap for IDE target: {} (proxy_active={})",
                 account.email, is_proxy_active

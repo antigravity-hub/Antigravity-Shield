@@ -49,7 +49,7 @@ export interface ReauthPromptState {
     reason: string;
 }
 
-function parseReauthError(
+export function parseReauthError(
     err: unknown,
     projectPath?: string,
     slotId?: string | null
@@ -72,6 +72,7 @@ interface IdeSlotsState {
     loadingProjects: boolean;
     lastProjectsFetch: number;
     reauthRequired: ReauthPromptState | null;
+    setReauthRequired: (prompt: ReauthPromptState | null) => void;
     clearReauthRequired: () => void;
     fetchSlots: () => Promise<IdeSlotInfo[]>;
     fetchProjects: (hours?: number | null, force?: boolean) => Promise<ProjectConversationItem[]>;
@@ -92,6 +93,7 @@ export const useIdeSlotsStore = create<IdeSlotsState>((set, get) => ({
     loadingProjects: false,
     lastProjectsFetch: 0,
     reauthRequired: null,
+    setReauthRequired: (prompt) => set({ reauthRequired: prompt }),
     clearReauthRequired: () => set({ reauthRequired: null }),
 
     fetchSlots: async () => {

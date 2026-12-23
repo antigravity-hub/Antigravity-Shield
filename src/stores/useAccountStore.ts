@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 import { Account } from '../types/account';
 import * as accountService from '../services/accountService';
+import { useIdeSlotsStore, parseReauthError } from './useIdeSlotsStore';
 
 interface AccountState {
     accounts: Account[];
@@ -237,6 +238,12 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             await get().fetchAccounts();
             set({ loading: false });
         } catch (error) {
+            const reauth = parseReauthError(error);
+            if (reauth) {
+                useIdeSlotsStore.getState().setReauthRequired(reauth);
+                set({ loading: false });
+                throw error;
+            }
             set({ error: String(error), loading: false });
             throw error;
         }
