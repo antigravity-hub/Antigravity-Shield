@@ -2334,3 +2334,207 @@ pub fn close_ide_slot(slot_id: String) -> Result<usize, String> {
     }
     Ok(killed)
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IdeHubRecoveryResult {
+    pub killed_daemons: usize,
+    pub removed_hub_files: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IdeHubHealth {
+    pub giving_up_detected: bool,
+    pub daemon_running: bool,
+    pub last_error: Option<String>,
+    pub last_port: Option<u16>,
+}
+
+fn ide_logs_root_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("APPDATA")
+            .ok()
+            .map(|d| std::path::PathBuf::from(d).join("Antigravity IDE").join("logs"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs::home_dir().map(|h| h.join("Library/Application Support/Antigravity IDE/logs"))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        dirs::home_dir().map(|h| h.join(".config/Antigravity IDE/logs"))
+    }
+}
+
+fn find_newest_file_named(dir: &std::path::Path, target_name: &str) -> Option<(std::path::PathBuf, std::time::SystemTime)> {
+    let mut newest: Option<(std::path::PathBuf, std::time::SystemTime)> = None;
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_newest_file_named(&path, target_name) {
+                if newest.as_ref().map(|(_, t)| found.1 > *t).unwrap_or(true) {
+                    newest = Some(found);
+                }
+            }
+        } else if path.file_name().and_then(|n| n.to_str()) == Some(target_name) {
+            if let Ok(mtime) = entry.metadata().and_then(|m| m.modified()) {
+                if newest.as_ref().map(|(_, t)| mtime > *t).unwrap_or(true) {
+                    newest = Some((path, mtime));
+                }
+            }
+        }
+    }
+    newest
+}
+
+/// Detect whether Antigravity IDE's shared `agy_ide` hub hit the watchdog `Giving up` state
+/// (e.g. multiple windows contending on the same `--app_data_dir=antigravity_ide`).
+pub fn check_ide_hub_health() -> IdeHubHealth {
+    let (bin_base, _subdir, _svc) = slot_config(Some("ide"));
+    let target_exe = if cfg!(target_os = "windows") {
+        format!("{}.exe", bin_base)
+    } else {
+        bin_base.to_string()
+    };
+
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let daemon_running = system.processes().values().any(|p| {
+        let name = p.name().to_string_lossy();
+        name.eq_ignore_ascii_case(&target_exe) || name.eq_ignore_ascii_case(bin_base)
+    });
+
+    if daemon_running {
+        return IdeHubHealth {
+            giving_up_detected: false,
+            daemon_running: true,
+            last_error: None,
+            last_port: None,
+        };
+    }
+
+    let Some(logs_root) = ide_logs_root_dir().filter(|p| p.exists()) else {
+        return IdeHubHealth {
+            giving_up_detected: false,
+            daemon_running: false,
+            last_error: None,
+            last_port: None,
+        };
+    };
+
+    let Ok(mut dirs_with_mtime) = std::fs::read_dir(&logs_root).map(|it| {
+        it.flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok().map(|t| (e.path(), t)))
+            .collect::<Vec<_>>()
+    }) else {
+        return IdeHubHealth {
+            giving_up_detected: false,
+            daemon_running: false,
+            last_error: None,
+            last_port: None,
+        };
+    };
+    dirs_with_mtime.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let Some((session_dir, _)) = dirs_with_mtime.into_iter().next() else {
+        return IdeHubHealth {
+            giving_up_detected: false,
+            daemon_running: false,
+            last_error: None,
+            last_port: None,
+        };
+    };
+
+    let Some((log_file, _)) = find_newest_file_named(&session_dir, "2-Antigravity.log") else {
+        return IdeHubHealth {
+            giving_up_detected: false,
+            daemon_running: false,
+            last_error: None,
+            last_port: None,
+        };
+    };
+
+    let content = std::fs::read_to_string(&log_file).unwrap_or_default();
+    let tail_lines: Vec<&str> = content.lines().rev().take(60).collect();
+    let giving_up_line = tail_lines
+        .iter()
+        .find(|line| line.contains("[RECOVERY] Giving up:"))
+        .copied();
+
+    if let Some(reason) = giving_up_line {
+        let port_re = regex::Regex::new(r"127\.0\.0\.1:(\d+)").ok();
+        let last_port = tail_lines.iter().find_map(|line| {
+            port_re
+                .as_ref()
+                .and_then(|re| re.captures(line))
+                .and_then(|c| c.get(1))
+                .and_then(|m| m.as_str().parse::<u16>().ok())
+        });
+        return IdeHubHealth {
+            giving_up_detected: true,
+            daemon_running: false,
+            last_error: Some(reason.trim().to_string()),
+            last_port,
+        };
+    }
+
+    IdeHubHealth {
+        giving_up_detected: false,
+        daemon_running: false,
+        last_error: None,
+        last_port: None,
+    }
+}
+
+/// Stop hung `agy_ide` daemon processes (never touching Platform or Isolated Slots)
+/// and clear stale `hub_*.json` discovery files under `~/.gemini/antigravity_ide/daemon`.
+pub fn recover_ide_hub() -> Result<IdeHubRecoveryResult, String> {
+    let (bin_base, app_data_subdir, _svc) = slot_config(Some("ide"));
+    let target_exe = if cfg!(target_os = "windows") {
+        format!("{}.exe", bin_base)
+    } else {
+        bin_base.to_string()
+    };
+
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let mut killed_daemons = 0usize;
+    for proc in system.processes().values() {
+        let name = proc.name().to_string_lossy();
+        if name.eq_ignore_ascii_case(&target_exe) || name.eq_ignore_ascii_case(bin_base) {
+            if proc.kill() {
+                killed_daemons += 1;
+            }
+        }
+    }
+
+    if killed_daemons > 0 {
+        std::thread::sleep(Duration::from_millis(350));
+    }
+
+    let mut removed_hub_files = 0usize;
+    if let Some(home) = dirs::home_dir() {
+        let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
+        if let Ok(entries) = std::fs::read_dir(&daemon_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name.starts_with("hub_") && name.ends_with(".json") && std::fs::remove_file(&path).is_ok() {
+                    removed_hub_files += 1;
+                }
+            }
+        }
+    }
+
+    crate::modules::logger::log_info(&format!(
+        "[Desktop] Recovered IDE hub: stopped {} daemon(s), removed {} stale hub discovery file(s).",
+        killed_daemons, removed_hub_files
+    ));
+
+    Ok(IdeHubRecoveryResult {
+        killed_daemons,
+        removed_hub_files,
+    })
+}

@@ -41,6 +41,7 @@ import { useAccountStore } from "../stores/useAccountStore";
 import { useConfigStore } from "../stores/useConfigStore";
 import { useIdeSlotsStore } from "../stores/useIdeSlotsStore";
 import { ActiveIsolatedSlotsBar } from "../components/accounts/ActiveIsolatedSlotsBar";
+import { IdeHubRecoveryBanner } from "../components/accounts/IdeHubRecoveryBanner";
 import { ReauthAccountModal } from "../components/accounts/ReauthAccountModal";
 import { Account } from "../types/account";
 import { cn } from "../utils/cn";
@@ -1548,6 +1549,7 @@ function Accounts() {
 
       <ReauthAccountModal />
 
+      <IdeHubRecoveryBanner />
       <ActiveIsolatedSlotsBar
         accounts={accounts}
         selectedProjectFilter={selectedProjectFilter}

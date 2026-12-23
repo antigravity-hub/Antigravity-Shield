@@ -756,6 +756,8 @@ pub fn run() {
             commands::launch_isolated_ide_slot,
             commands::switch_ide_slot_account,
             commands::close_ide_slot,
+            commands::check_ide_hub_health,
+            commands::recover_ide_hub,
             // Overlay notification HUD commands
             commands::show_overlay_notification,
             commands::hide_overlay_notification,

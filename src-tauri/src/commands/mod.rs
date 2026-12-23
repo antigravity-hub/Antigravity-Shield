@@ -1887,3 +1887,17 @@ pub async fn close_ide_slot(slot_id: String) -> Result<usize, String> {
         .await
         .map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn check_ide_hub_health() -> Result<crate::modules::integration::IdeHubHealth, String> {
+    tokio::task::spawn_blocking(crate::modules::integration::check_ide_hub_health)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn recover_ide_hub() -> Result<crate::modules::integration::IdeHubRecoveryResult, String> {
+    tokio::task::spawn_blocking(crate::modules::integration::recover_ide_hub)
+        .await
+        .map_err(|e| e.to_string())?
+}
