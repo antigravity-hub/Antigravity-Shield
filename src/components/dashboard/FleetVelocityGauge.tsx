@@ -169,7 +169,7 @@ export const FleetVelocityGauge: React.FC<FleetVelocityGaugeProps> = ({
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   return (
-    <div className={`relative overflow-hidden rounded-2xl bg-white/80 dark:bg-[#0c100e]/90 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 p-4 sm:p-5 shadow-sm hover:border-[#93e9be]/30 transition-all duration-300 group ${className}`}>
+    <div className={`relative overflow-hidden rounded-2xl bg-white/80 dark:bg-[#0d1214]/85 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 p-4 sm:p-5 shadow-sm hover:border-[var(--color-badge-border)] transition-all duration-300 group ${className}`}>
       {/* Background ambient decorative glow */}
       <div
         className="absolute -top-24 -right-24 w-64 h-64 rounded-full blur-3xl opacity-15 pointer-events-none transition-colors duration-700"
@@ -356,7 +356,7 @@ export const FleetVelocityGauge: React.FC<FleetVelocityGaugeProps> = ({
                     </h3>
                     {formattedProjectedDate && (
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/60 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border border-slate-200/50 dark:border-slate-700/50 flex items-center gap-1">
-                        <Calendar className="w-2.5 h-2.5 text-emerald-500 dark:text-[#93e9be]" />
+                        <Calendar className="w-2.5 h-2.5" style={{ color: 'var(--color-accent)' }} />
                         {formattedProjectedDate}
                       </span>
                     )}

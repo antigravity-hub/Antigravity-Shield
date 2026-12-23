@@ -84,7 +84,7 @@ export default function ActiveProjectsCard() {
     }, [fetchActivity]);
 
     return (
-        <div className="bg-white dark:bg-base-100 rounded-xl p-4 shadow-sm border border-gray-100 dark:border-base-200">
+        <div className="bg-white/80 dark:bg-[#0d1214]/85 backdrop-blur-xl rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200/80 dark:border-white/10 hover:border-[var(--color-badge-border)] transition-all duration-200">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2 min-w-0">
                     <div
@@ -110,7 +110,7 @@ export default function ActiveProjectsCard() {
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                    <div className="flex items-center rounded-lg p-0.5 bg-gray-100 dark:bg-base-200 border border-gray-200/70 dark:border-base-300">
+                    <div className="flex items-center rounded-xl p-0.5 bg-slate-100 dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
                         {TIME_WINDOWS.map((w) => {
                             const active = hours === w.hours;
                             return (
@@ -138,7 +138,7 @@ export default function ActiveProjectsCard() {
                         type="button"
                         onClick={fetchActivity}
                         disabled={loading}
-                        className="p-1.5 rounded-lg border border-gray-200 dark:border-base-300 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors cursor-pointer disabled:opacity-50"
+                        className="p-1.5 rounded-xl border border-slate-200/70 dark:border-white/10 bg-slate-100/70 dark:bg-white/5 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
                         title={t('common.refresh', 'Refresh')}
                     >
                         <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -153,7 +153,7 @@ export default function ActiveProjectsCard() {
             )}
 
             {!error && data && data.projects.length === 0 && (
-                <div className="text-xs text-gray-500 dark:text-gray-400 py-5 text-center border border-dashed border-gray-200 dark:border-base-300 rounded-lg">
+                <div className="text-xs text-slate-500 dark:text-slate-400 py-5 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl">
                     {t('dashboard.no_recent_projects', 'No conversations recorded in this time window.')}
                 </div>
             )}
@@ -163,7 +163,7 @@ export default function ActiveProjectsCard() {
                     {data.projects.map((proj) => (
                         <div
                             key={proj.workspace_path}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-100 dark:border-base-200 bg-gray-50/60 dark:bg-base-200/40"
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-slate-200/60 dark:border-white/5 bg-slate-50/70 dark:bg-white/[0.02] hover:border-[var(--color-badge-border)] transition-colors"
                         >
                             <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">

@@ -200,24 +200,38 @@ function Dashboard() {
                 {/* 2. Verification Alert Banner */}
                 <VerificationRequiredBanner accounts={accounts} />
 
-                {/* 3. Priority Operations: Session Watchtower */}
-                <SessionWatchtowerCard />
-
-                {/* 4. Fleet KPI Strip */}
+                {/* 3. Fleet KPI Strip (Above-the-Fold Vitals) */}
                 <FleetKpiStrip stats={stats} />
 
-                {/* 5. Active Account & Best Candidates Bento */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-                    <CurrentAccount account={currentAccount} onSwitch={() => navigate('/accounts')} />
-                    <BestAccounts
-                        accounts={accounts}
-                        currentAccountId={currentAccount?.id}
-                        onSwitch={handleSwitch}
-                    />
+                {/* 4. Primary Bento Row: Session Watchtower & Active Engine */}
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+                    <div className="xl:col-span-7 min-w-0 flex flex-col">
+                        <SessionWatchtowerCard />
+                    </div>
+                    <div className="xl:col-span-5 min-w-0 flex flex-col">
+                        <CurrentAccount account={currentAccount} onSwitch={() => navigate('/accounts')} />
+                    </div>
                 </div>
 
-                {/* 6. Fleet Velocity & Active Projects */}
-                <FleetVelocityGauge accounts={accounts} currentAccount={currentAccount} />
+                {/* 5. Secondary Bento Row: Routing Picks & Burn Velocity */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                    <div className="lg:col-span-6 min-w-0 flex flex-col">
+                        <BestAccounts
+                            accounts={accounts}
+                            currentAccountId={currentAccount?.id}
+                            onSwitch={handleSwitch}
+                        />
+                    </div>
+                    <div className="lg:col-span-6 min-w-0 flex flex-col">
+                        <FleetVelocityGauge
+                            accounts={accounts}
+                            currentAccount={currentAccount}
+                            className="h-full"
+                        />
+                    </div>
+                </div>
+
+                {/* 6. Active Projects Telemetry */}
                 <ActiveProjectsCard />
 
                 {/* 7. Network Health & Regional RTL Settings */}

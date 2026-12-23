@@ -175,7 +175,7 @@ function CurrentAccount({ account, onSwitch }: CurrentAccountProps) {
                         <button
                             onClick={onSwitch}
                             title={t('dashboard.view_in_accounts', 'View in Accounts')}
-                            className="p-1 rounded-md text-slate-400 hover:text-emerald-600 dark:hover:text-[#93e9be] transition-colors cursor-pointer shrink-0"
+                            className="p-1 rounded-md text-slate-400 hover:text-[var(--color-accent)] transition-colors cursor-pointer shrink-0"
                         >
                             <ArrowUpRight className="w-3.5 h-3.5" />
                         </button>
@@ -305,7 +305,7 @@ function CurrentAccount({ account, onSwitch }: CurrentAccountProps) {
                                     <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500" title={`${t('accounts.reset_time')}: ${new Date(claudeModel.reset_time).toLocaleString()}`}>
                                         {claudeModel.reset_time ? `R: ${formatTimeRemaining(claudeModel.reset_time, t('common.ready', 'Ready'))}` : t('common.unknown')}
                                     </span>
-                                    <span className={`text-xs font-bold font-mono ${claudeModel.percentage >= 50 ? 'text-cyan-600 dark:text-cyan-400' :
+                                    <span className={`text-xs font-bold font-mono ${claudeModel.percentage >= 50 ? 'text-[var(--color-accent-secondary)] dark:text-[var(--color-accent)]' :
                                         claudeModel.percentage >= 20 ? 'text-amber-500' : 'text-rose-500'
                                         }`}>
                                         {claudeModel.percentage}%
@@ -314,11 +314,14 @@ function CurrentAccount({ account, onSwitch }: CurrentAccountProps) {
                             </div>
                             <div className="w-full bg-slate-100 dark:bg-white/10 rounded-full h-1.5 overflow-hidden">
                                 <div
-                                    className={`h-full rounded-full transition-all duration-700 ${claudeModel.percentage >= 50 ? 'bg-gradient-to-r from-cyan-400 to-cyan-500' :
+                                    className={`h-full rounded-full transition-all duration-700 ${claudeModel.percentage >= 50 ? '' :
                                         claudeModel.percentage >= 20 ? 'bg-gradient-to-r from-orange-400 to-orange-500' :
                                             'bg-gradient-to-r from-rose-400 to-rose-500'
                                         }`}
-                                    style={{ width: `${claudeModel.percentage}%` }}
+                                    style={{
+                                        width: `${claudeModel.percentage}%`,
+                                        background: claudeModel.percentage >= 50 ? 'linear-gradient(90deg, var(--color-primary-btn), var(--color-accent))' : undefined,
+                                    }}
                                 ></div>
                             </div>
                         </div>
