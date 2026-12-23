@@ -81,6 +81,8 @@ struct TranscriptSignal {
     estimated_reset_ts: Option<i64>,
     ready_to_resume: bool,
     last_entry_ts: i64,
+    error_ts: i64,
+    last_recovery_ts: i64,
 }
 
 /// Parses duration text like `"Resets in 3h32m5s"` into `(display_text, total_seconds)`.
@@ -252,12 +254,15 @@ fn analyze_transcript_lines(lines: &[String], now_ts: i64) -> TranscriptSignal {
         estimated_reset_ts: None,
         ready_to_resume: false,
         last_entry_ts: 0,
+        error_ts: 0,
+        last_recovery_ts: 0,
     };
 
     let mut pending_quota: Option<(String, Option<i64>, i64)> = None;
     let mut pending_error: Option<(String, i64)> = None;
     let mut last_status_running = false;
     let mut last_ts = 0i64;
+    let mut last_recovery_ts = 0i64;
 
     for line in lines {
         let trimmed = line.trim();
@@ -311,6 +316,9 @@ fn analyze_transcript_lines(lines: &[String], now_ts: i64) -> TranscriptSignal {
             pending_quota = None;
             pending_error = None;
             last_status_running = false;
+            if entry_ts > last_recovery_ts {
+                last_recovery_ts = entry_ts;
+            }
             continue;
         }
 
@@ -322,8 +330,9 @@ fn analyze_transcript_lines(lines: &[String], now_ts: i64) -> TranscriptSignal {
     }
 
     signal.last_entry_ts = last_ts;
+    signal.last_recovery_ts = last_recovery_ts;
 
-    if let Some((reason, est_reset_ts, _err_ts)) = pending_quota {
+    if let Some((reason, est_reset_ts, err_ts)) = pending_quota {
         let ready = est_reset_ts.map(|t| now_ts >= t).unwrap_or(false);
         let reset_text = est_reset_ts.map(|t| {
             let rem = t - now_ts;
@@ -338,12 +347,14 @@ fn analyze_transcript_lines(lines: &[String], now_ts: i64) -> TranscriptSignal {
         signal.estimated_reset_ts = est_reset_ts;
         signal.reset_in_text = reset_text;
         signal.ready_to_resume = ready;
+        signal.error_ts = err_ts;
         return signal;
     }
 
-    if let Some((reason, _)) = pending_error {
+    if let Some((reason, err_ts)) = pending_error {
         signal.health_state = "error_halted";
         signal.reason = reason;
+        signal.error_ts = err_ts;
         return signal;
     }
 
@@ -374,6 +385,8 @@ fn inspect_transcript(env_dir: &Path, cid: &str, now_ts: i64) -> TranscriptSigna
             estimated_reset_ts: None,
             ready_to_resume: false,
             last_entry_ts: 0,
+            error_ts: 0,
+            last_recovery_ts: 0,
         };
     }
     let lines = read_tail_lines(&path);
@@ -481,6 +494,18 @@ fn resolve_root_parent<'a>(cid: &'a str, parents: &'a HashMap<String, String>) -
     current
 }
 
+fn is_superseded_by_parent_recovery(parent_recovery_ts: i64, child_sig: &TranscriptSignal) -> bool {
+    if parent_recovery_ts <= 0 {
+        return false;
+    }
+    let child_ts = if child_sig.error_ts > 0 {
+        child_sig.error_ts
+    } else {
+        child_sig.last_entry_ts
+    };
+    child_ts > 0 && parent_recovery_ts > child_ts
+}
+
 fn signal_severity(state: &str) -> u8 {
     match state {
         "quota_blocked" => 0,
@@ -584,6 +609,7 @@ pub fn scan_session_watchtower(
             }
         }
         let mut best_signal = inspect_transcript(&row.env_dir, &row.cid, now_ts);
+        let parent_recovery_ts = best_signal.last_recovery_ts;
         let mut matched_subagent: Option<String> = None;
         let mut latest_ts = row.ts.max(best_signal.last_entry_ts);
         let mut total_steps = row.step_count;
@@ -598,6 +624,12 @@ pub fn scan_session_watchtower(
                 let child_sig = inspect_transcript(&child.env_dir, &child.cid, now_ts);
                 if child_sig.last_entry_ts > latest_ts {
                     latest_ts = child_sig.last_entry_ts;
+                }
+                // Ignore stale child errors when the parent completed a clean model turn afterward
+                if child_sig.health_state != "none"
+                    && is_superseded_by_parent_recovery(parent_recovery_ts, &child_sig)
+                {
+                    continue;
                 }
                 if signal_severity(child_sig.health_state) < signal_severity(best_signal.health_state) {
                     best_signal = child_sig;
@@ -782,5 +814,27 @@ mod tests {
         let (_key, display, name) = resolve_project_from_workspaces(&uris);
         assert_eq!(name, "Guidegram");
         assert!(display.to_lowercase().contains("guidegram"));
+    }
+
+    #[test]
+    fn test_child_error_superseded_by_parent_recovery() {
+        let child_lines = vec![
+            r#"{"type":"GENERIC","status":"ERROR","source":"MODEL","created_at":"2026-12-22T18:31:24Z","content":"Encountered error in step execution: no edits were applied"}"#.to_string(),
+        ];
+        let child_sig = analyze_transcript_lines(&child_lines, 1_798_050_000);
+        assert_eq!(child_sig.health_state, "error_halted");
+        assert!(child_sig.error_ts > 0);
+
+        let parent_recovered_lines = vec![
+            r#"{"type":"PLANNER_RESPONSE","status":"DONE","source":"MODEL","created_at":"2026-12-22T19:40:57Z","content":"Pushed cleanly."}"#.to_string(),
+        ];
+        let parent_sig = analyze_transcript_lines(&parent_recovered_lines, 1_798_050_000);
+        assert!(is_superseded_by_parent_recovery(parent_sig.last_recovery_ts, &child_sig));
+
+        let parent_earlier_lines = vec![
+            r#"{"type":"PLANNER_RESPONSE","status":"DONE","source":"MODEL","created_at":"2026-12-22T18:00:00Z","content":"Started worker."}"#.to_string(),
+        ];
+        let parent_earlier = analyze_transcript_lines(&parent_earlier_lines, 1_798_050_000);
+        assert!(!is_superseded_by_parent_recovery(parent_earlier.last_recovery_ts, &child_sig));
     }
 }
