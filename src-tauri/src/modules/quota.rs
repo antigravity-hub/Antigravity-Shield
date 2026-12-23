@@ -1512,38 +1512,36 @@ pub async fn warm_up_account(account_id: &str) -> Result<String, String> {
 }
 
 /// Checks whether the account's OAuth access token carries the `https://www.googleapis.com/auth/aicode`
-/// scope required by Antigravity Platform/IDE v2.40+.
+/// scope required by Antigravity Platform/IDE v2.40+ via Google's `tokeninfo` endpoint.
 ///
 /// Returns:
-/// - `Some(false)` when upstream explicitly rejects with 403 `ACCESS_TOKEN_SCOPE_INSUFFICIENT`
-/// - `Some(true)` when the endpoint succeeds
-/// - `None` on transient network or unrelated errors (never produces false positives)
+/// - `Some(true)` when Google confirms the token includes `auth/aicode`
+/// - `Some(false)` when Google returns a valid `scope` list that omits `auth/aicode`
+/// - `None` on transient network, non-200, or parse errors (never produces false positives or false clears)
 pub async fn check_aicode_scope(access_token: &str, account_id: Option<&str>) -> Option<bool> {
     let client = create_standard_client(account_id).await;
+    let encoded_token: String =
+        url::form_urlencoded::byte_serialize(access_token.as_bytes()).collect();
+    let url = format!(
+        "https://oauth2.googleapis.com/tokeninfo?access_token={}",
+        encoded_token
+    );
     let res = client
-        .post("https://aicode.googleapis.com/v1alpha:fetchLicenses")
-        .header(
-            rquest::header::AUTHORIZATION,
-            format!("Bearer {}", access_token),
-        )
-        .header(rquest::header::CONTENT_TYPE, "application/json")
-        .json(&serde_json::json!({}))
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(6))
         .send()
         .await
         .ok()?;
 
-    let status = res.status();
-    if status.is_success() {
-        return Some(true);
+    if !res.status().is_success() {
+        return None;
     }
-    if status.as_u16() == 403 {
-        if let Ok(body) = res.text().await {
-            if body.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT")
-                || body.contains("insufficient authentication scopes")
-            {
-                return Some(false);
-            }
-        }
-    }
-    None
+
+    let body: serde_json::Value = res.json().await.ok()?;
+    let scope_str = body.get("scope").and_then(|v| v.as_str())?;
+    Some(
+        scope_str
+            .split_whitespace()
+            .any(|s| s == "https://www.googleapis.com/auth/aicode"),
+    )
 }
