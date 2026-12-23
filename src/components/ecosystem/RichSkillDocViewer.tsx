@@ -333,31 +333,61 @@ export const RichSkillDocViewer: React.FC<RichSkillDocViewerProps> = ({ skill, r
         </div>
       </div>
 
-      {/* Official Security Audits Scorecard (Item 1: Gen Agent Trust Hub, Socket, Snyk) */}
+      {/* Official Security Audits Scorecard (Gen Agent Trust Hub, Socket, Snyk) */}
       {(() => {
-        const audits = (skill.audits && skill.audits.length > 0) ? skill.audits : [
-          {
-            provider: 'Gen Agent Trust Hub',
-            status: 'pass' as const,
+        const canonicalProviders = ['Gen Agent Trust Hub', 'Socket', 'Snyk'];
+        const existingAudits = skill.audits || [];
+        const audits = canonicalProviders.map((provider) => {
+          const match = existingAudits.find((a) =>
+            a.provider.toLowerCase().includes(provider.split(' ')[0].toLowerCase())
+          );
+          if (match) return match;
+          return {
+            provider,
+            status: 'unverified' as const,
             riskLevel: 'NONE' as const,
-            summary: 'Verified safe by Gen Agent Trust Hub',
-            auditedAt: '2026-04-28T00:00:00Z',
-          },
-          {
-            provider: 'Socket',
-            status: 'pass' as const,
-            riskLevel: 'NONE' as const,
-            summary: 'Zero malicious dependencies or supply-chain alerts',
-            auditedAt: '2026-04-28T00:00:00Z',
-          },
-          {
-            provider: 'Snyk',
-            status: 'pass' as const,
-            riskLevel: 'NONE' as const,
-            summary: 'Clean security audit scan',
-            auditedAt: '2026-04-28T00:00:00Z',
-          },
-        ];
+            summary: 'No upstream audit result available',
+            auditedAt: '',
+          };
+        });
+
+        const aggregateStatus =
+          skill.auditStatus ||
+          (audits.some((a) => a.status === 'fail')
+            ? 'fail'
+            : audits.some((a) => a.status === 'warn')
+              ? 'warn'
+              : audits.length > 0 && audits.every((a) => a.status === 'pass')
+                ? 'pass'
+                : 'unverified');
+
+        const badgeClassMap = {
+          pass: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+          warn: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
+          fail: 'bg-rose-500/15 text-rose-600 dark:text-rose-400',
+          unverified: 'bg-slate-500/15 text-slate-600 dark:text-slate-400',
+        } as const;
+
+        const dotClassMap = {
+          pass: 'bg-emerald-500',
+          warn: 'bg-amber-500',
+          fail: 'bg-rose-500',
+          unverified: 'bg-slate-400',
+        } as const;
+
+        const headerBadgeClassMap = {
+          pass: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+          warn: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+          fail: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20',
+          unverified: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20',
+        } as const;
+
+        const labelMap = {
+          pass: t('ecosystem.doc_viewer.pass', 'PASS'),
+          warn: t('ecosystem.doc_viewer.warn', 'WARN'),
+          fail: t('ecosystem.doc_viewer.fail', 'FAIL'),
+          unverified: t('ecosystem.doc_viewer.unverified', 'UNVERIFIED'),
+        } as const;
 
         return (
           <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 space-y-2">
@@ -366,31 +396,28 @@ export const RichSkillDocViewer: React.FC<RichSkillDocViewerProps> = ({ skill, r
                 <ShieldCheck className="w-4 h-4 text-emerald-500" />
                 <span>{t('ecosystem.doc_viewer.official_security_audits', "Official Security Audits")}</span>
               </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                {t('ecosystem.doc_viewer.zero_leak_protected', "Zero-Leak Protected")}
+              <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${headerBadgeClassMap[aggregateStatus]}`}>
+                {labelMap[aggregateStatus]}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {audits.map((audit) => {
-                const isPass = audit.status === 'pass';
+                const status = audit.status || 'unverified';
                 return (
                   <div
                     key={audit.provider}
-                    className="flex items-center justify-between p-2 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60 text-xs"
+                    title={audit.summary || undefined}
+                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60 text-xs"
                   >
                     <div className="flex items-center gap-1.5 truncate">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${isPass ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${dotClassMap[status]}`} />
                       <span className="font-semibold text-slate-700 dark:text-slate-300 truncate">{audit.provider}</span>
                     </div>
                     <span
-                      className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-md shrink-0 ${
-                        isPass
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                      }`}
+                      className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-md shrink-0 ${badgeClassMap[status]}`}
                     >
-                      {isPass ? t('ecosystem.doc_viewer.pass', "PASS") : t('ecosystem.doc_viewer.warn', "WARN")}
+                      {labelMap[status]}
                     </span>
                   </div>
                 );

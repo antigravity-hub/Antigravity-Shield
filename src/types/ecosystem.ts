@@ -38,7 +38,7 @@ export interface SkillFileEntry {
 
 export interface SkillAuditEntry {
   provider: string;        // e.g. "Socket", "Snyk", "Gen Agent Trust Hub", "Runlayer", "ZeroLeaks"
-  status: 'pass' | 'warn' | 'fail';
+  status: SkillAuditStatus;
   riskLevel: SkillRiskLevel;
   summary: string;
   auditedAt: string;       // ISO 8601 timestamp
@@ -99,7 +99,10 @@ export type SecurityAuditFilter =
   | 'gen_trust_hub_pass'
   | 'socket_pass'
   | 'snyk_pass'
-  | 'snyk_warn';
+  | 'snyk_warn'
+  | 'snyk_fail'
+  | 'any_fail'
+  | 'unverified';
 
 export interface SkillPrerequisites {
   envVars?: string[];       // e.g. ["TAVILY_API_KEY"]

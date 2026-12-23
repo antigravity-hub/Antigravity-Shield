@@ -242,45 +242,44 @@ export const SkillsTab: React.FC = () => {
       if (!isVerified) return false;
     }
 
-    // 5. Security Audits Multi-select Filter (Item 1: Gen Agent Trust Hub, Socket, Snyk)
-    if (selectedAuditFilters.length > 0) {
+    // 5. Security Audits Multi-select Filter (Gen Agent Trust Hub, Socket, Snyk)
+    const matchesAuditFilter = (filterKey: string): boolean => {
       const audits = item.audits || [];
-      const matchesAnyAudit = selectedAuditFilters.some((filterKey) => {
-        if (filterKey === 'passed_only') {
-          return audits.length > 0 && audits.every((a) => a.status === 'pass');
-        }
-        if (filterKey === 'gen_trust_hub_pass') {
-          return audits.some((a) => a.provider.toLowerCase().includes('gen') && a.status === 'pass');
-        }
-        if (filterKey === 'socket_pass') {
-          return audits.some((a) => a.provider.toLowerCase().includes('socket') && a.status === 'pass');
-        }
-        if (filterKey === 'snyk_pass') {
-          return audits.some((a) => a.provider.toLowerCase().includes('snyk') && a.status === 'pass');
-        }
-        if (filterKey === 'snyk_warn') {
-          return audits.some((a) => a.provider.toLowerCase().includes('snyk') && a.status === 'warn');
-        }
-        return false;
-      });
-      if (!matchesAnyAudit) return false;
-    } else if (auditFilter !== 'all') {
-      const audits = item.audits || [];
-      if (auditFilter === 'passed_only') {
-        if (audits.length === 0 || audits.some((a) => a.status !== 'pass')) return false;
-      } else if (auditFilter === 'gen_trust_hub_pass') {
-        const hasPass = audits.some((a) => a.provider.toLowerCase().includes('gen') && a.status === 'pass');
-        if (!hasPass) return false;
-      } else if (auditFilter === 'socket_pass') {
-        const hasPass = audits.some((a) => a.provider.toLowerCase().includes('socket') && a.status === 'pass');
-        if (!hasPass) return false;
-      } else if (auditFilter === 'snyk_pass') {
-        const hasPass = audits.some((a) => a.provider.toLowerCase().includes('snyk') && a.status === 'pass');
-        if (!hasPass) return false;
-      } else if (auditFilter === 'snyk_warn') {
-        const hasWarn = audits.some((a) => a.provider.toLowerCase().includes('snyk') && a.status === 'warn');
-        if (!hasWarn) return false;
+      if (filterKey === 'passed_only') {
+        return audits.length > 0 && audits.every((a) => a.status === 'pass');
       }
+      if (filterKey === 'gen_trust_hub_pass') {
+        return audits.some((a) => a.provider.toLowerCase().includes('gen') && a.status === 'pass');
+      }
+      if (filterKey === 'socket_pass') {
+        return audits.some((a) => a.provider.toLowerCase().includes('socket') && a.status === 'pass');
+      }
+      if (filterKey === 'snyk_pass') {
+        return audits.some((a) => a.provider.toLowerCase().includes('snyk') && a.status === 'pass');
+      }
+      if (filterKey === 'snyk_warn') {
+        return audits.some((a) => a.provider.toLowerCase().includes('snyk') && a.status === 'warn');
+      }
+      if (filterKey === 'snyk_fail') {
+        return audits.some((a) => a.provider.toLowerCase().includes('snyk') && a.status === 'fail');
+      }
+      if (filterKey === 'any_fail') {
+        return item.auditStatus === 'fail' || audits.some((a) => a.status === 'fail');
+      }
+      if (filterKey === 'unverified') {
+        return (
+          item.auditStatus === 'unverified' ||
+          audits.length === 0 ||
+          audits.every((a) => a.status === 'unverified')
+        );
+      }
+      return false;
+    };
+
+    if (selectedAuditFilters.length > 0) {
+      if (!selectedAuditFilters.some(matchesAuditFilter)) return false;
+    } else if (auditFilter !== 'all') {
+      if (!matchesAuditFilter(auditFilter)) return false;
     }
 
     return true;
@@ -1175,41 +1174,65 @@ export const SkillsTab: React.FC = () => {
                 </div>
 
                 {/* 2. Security Audits Section */}
-                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center gap-1.5 text-xs font-mono font-semibold uppercase text-slate-700 dark:text-slate-300 mb-2.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                    <span>{t('ecosystem.security_audits', 'Security Audits')}</span>
-                  </div>
+                {(() => {
+                  const providerRows = [
+                    { key: 'gen', label: t('ecosystem.skills.gen_agent_trust_hub', 'Gen Agent Trust Hub') },
+                    { key: 'socket', label: t('ecosystem.skills.socket', 'Socket') },
+                    { key: 'snyk', label: t('ecosystem.skills.snyk', 'Snyk') },
+                  ];
+                  const statusClasses = {
+                    pass: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+                    warn: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+                    fail: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20',
+                    unverified: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20',
+                  } as const;
+                  const statusLabels = {
+                    pass: t('ecosystem.skills.pass', 'Pass'),
+                    warn: t('ecosystem.skills.warn', 'Warn'),
+                    fail: t('ecosystem.skills.fail', 'Fail'),
+                    unverified: t('ecosystem.skills.unverified', 'Unverified'),
+                  } as const;
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                        {t('ecosystem.skills.gen_agent_trust_hub', "Gen Agent Trust Hub")}
-                      </span>
-                      <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold border border-emerald-500/20">
-                        {t('ecosystem.skills.pass', "Pass")}
-                      </span>
-                    </div>
+                  return (
+                    <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center gap-1.5 text-xs font-mono font-semibold uppercase text-slate-700 dark:text-slate-300 mb-2.5">
+                        <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                        <span>{t('ecosystem.security_audits', 'Security Audits')}</span>
+                      </div>
 
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                        {t('ecosystem.skills.socket', "Socket")}
-                      </span>
-                      <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold border border-emerald-500/20">
-                        {t('ecosystem.skills.pass_2', "Pass")}
-                      </span>
-                    </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {providerRows.map((row) => {
+                          const entry = (inspectingSkill.audits || []).find((a) =>
+                            a.provider.toLowerCase().includes(row.key)
+                          );
+                          const status = entry?.status || 'unverified';
+                          const riskSuffix =
+                            entry?.riskLevel && entry.riskLevel !== 'NONE' && status !== 'unverified'
+                              ? ` · ${entry.riskLevel}`
+                              : '';
 
-                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                        {t('ecosystem.skills.snyk', "Snyk")}
-                      </span>
-                      <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold border border-emerald-500/20">
-                        {t('ecosystem.skills.pass_3', "Pass")}
-                      </span>
+                          return (
+                            <div
+                              key={row.key}
+                              title={entry?.summary || undefined}
+                              className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                                {row.label}
+                              </span>
+                              <span
+                                className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-md font-semibold border shrink-0 ${statusClasses[status]}`}
+                              >
+                                {statusLabels[status]}
+                                {riskSuffix}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* 2.5 Execution Prerequisites & Security Telemetry */}
                 {(() => {

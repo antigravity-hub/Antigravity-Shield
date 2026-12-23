@@ -2,7 +2,7 @@
  * Antigravity Shield — AI Proxy & Fleet Management Engine
  * Repository: https://github.com/antigravity-hub/Antigravity-Shield
  */
-import { SkillItem, McpServerItem, RuleItem, WorkspaceExclusion } from '../types/ecosystem';
+import { SkillItem, SkillAuditEntry, SkillAuditStatus, McpServerItem, RuleItem, WorkspaceExclusion } from '../types/ecosystem';
 import { resolveSkillManifest } from './skillManifestResolver';
 import { isTauri } from '../utils/env';
 
@@ -82,7 +82,14 @@ export async function fetchSkills(): Promise<SkillItem[]> {
 
   // Load dynamic telemetry updates (from previous live syncs)
   const STORAGE_KEY_TELEMETRY = 'antigravity_ecosystem_telemetry_cache';
-  let telemetryCache: Record<string, { installs?: number | string; stars?: number | string; isOfficial?: boolean; isVerifiedMaker?: boolean }> = {};
+  let telemetryCache: Record<string, {
+    installs?: number | string;
+    stars?: number | string;
+    isOfficial?: boolean;
+    isVerifiedMaker?: boolean;
+    auditStatus?: SkillAuditStatus;
+    audits?: SkillAuditEntry[];
+  }> = {};
   const cachedTelemetry = localStorage.getItem(STORAGE_KEY_TELEMETRY);
   if (cachedTelemetry) {
     try {
@@ -125,6 +132,11 @@ export async function fetchSkills(): Promise<SkillItem[]> {
     const stars = dynamicTelemetry?.stars ?? remote.stars;
     const isOfficial = dynamicTelemetry?.isOfficial ?? remote.isOfficial;
     const isVerifiedMaker = dynamicTelemetry?.isVerifiedMaker ?? remote.isVerifiedMaker;
+    const auditStatus = dynamicTelemetry?.auditStatus ?? remote.auditStatus;
+    const audits =
+      Array.isArray(dynamicTelemetry?.audits) && dynamicTelemetry.audits.length > 0
+        ? dynamicTelemetry.audits
+        : remote.audits;
 
     // If already installed locally (matched by id, name, or slug), preserve installed state
     const matchedLocal =
@@ -143,6 +155,8 @@ export async function fetchSkills(): Promise<SkillItem[]> {
         stars,
         isOfficial,
         isVerifiedMaker,
+        auditStatus,
+        audits,
         owner: remote.owner,
         repo: remote.repo,
         installPath: matchedLocal.installPath || matchedLocal.localPath,
@@ -160,6 +174,8 @@ export async function fetchSkills(): Promise<SkillItem[]> {
         stars,
         isOfficial,
         isVerifiedMaker,
+        auditStatus,
+        audits,
         isInstalled: override?.isInstalled ?? false,
         isEnabled: override?.isEnabled ?? false,
         sourceType: 'skills.sh',
@@ -195,6 +211,8 @@ export async function fetchSkills(): Promise<SkillItem[]> {
       stars: meta.stars,
       isOfficial: meta.isOfficial ?? false,
       isVerifiedMaker: meta.isVerifiedMaker ?? false,
+      auditStatus: meta.auditStatus ?? 'unverified',
+      audits: Array.isArray(meta.audits) ? meta.audits : undefined,
       isInstalled: override?.isInstalled ?? false,
       isEnabled: override?.isEnabled ?? false,
       sourceType: 'skills.sh',
@@ -294,6 +312,8 @@ export async function syncMarketplaceTelemetry(
       stars: skillMeta.stars,
       isOfficial: skillMeta.isOfficial,
       isVerifiedMaker: skillMeta.isVerifiedMaker,
+      auditStatus: skillMeta.auditStatus,
+      audits: Array.isArray(skillMeta.audits) ? skillMeta.audits : undefined,
     };
     allUpdates.push(updateItem);
     telemetryEntries[id] = {
@@ -307,6 +327,8 @@ export async function syncMarketplaceTelemetry(
       stars: skillMeta.stars,
       isOfficial: skillMeta.isOfficial,
       isVerifiedMaker: skillMeta.isVerifiedMaker,
+      auditStatus: skillMeta.auditStatus,
+      audits: Array.isArray(skillMeta.audits) ? skillMeta.audits : undefined,
     };
   }
 

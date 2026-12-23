@@ -183,6 +183,8 @@ To install and utilize this skill, execute the native upstream CLI command above
       noticeText: skill.noticeText || undefined,
       isUpstreamReachable: skill.isUpstreamReachable ?? true,
       tombstoned: skill.tombstoned ?? false,
+      auditStatus: skill.auditStatus || 'unverified',
+      audits: Array.isArray(skill.audits) ? skill.audits : [],
       hashes: {
         en: enHash,
         fa: faHash,

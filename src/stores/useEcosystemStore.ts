@@ -149,6 +149,8 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
               stars: update.stars ?? s.stars,
               isOfficial: update.isOfficial ?? s.isOfficial,
               isVerifiedMaker: update.isVerifiedMaker ?? s.isVerifiedMaker,
+              auditStatus: update.auditStatus ?? s.auditStatus,
+              audits: update.audits ?? s.audits,
             };
           });
 
@@ -174,6 +176,8 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
               stars: item.stars,
               isOfficial: item.isOfficial ?? false,
               isVerifiedMaker: item.isVerifiedMaker ?? false,
+              auditStatus: item.auditStatus ?? 'unverified',
+              audits: item.audits,
               isInstalled: false,
               isEnabled: false,
               sourceType: 'skills.sh',

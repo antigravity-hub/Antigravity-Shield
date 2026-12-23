@@ -36,6 +36,8 @@ const PAGES = parseInt(getArg('--pages', '5'), 10);
 const OUT_CATALOG = path.resolve(PROJECT_ROOT, getArg('--out', 'src/config/skillsCatalog.ts'));
 const OUT_HUB = path.resolve(PROJECT_ROOT, getArg('--hub-out', 'hub-export/manifest.json'));
 const SNAPSHOT_PATH = path.resolve(PROJECT_ROOT, getArg('--snapshot', 'data/skills_sh_snapshot_1000.json'));
+const AUDITS_SNAPSHOT_PATH = path.resolve(PROJECT_ROOT, getArg('--audits-snapshot', 'data/skills_sh_audits_1000.json'));
+const AUDIT_PAGES = parseInt(getArg('--audit-pages', '20'), 10);
 const DO_VERIFY = !args.includes('--no-verify');
 const IS_OFFLINE = args.includes('--offline');
 const CONCURRENCY = parseInt(getArg('--concurrency', '16'), 10);
@@ -141,13 +143,13 @@ async function harvestUpstreamSkills() {
     return data;
   }
 
-  console.log(`[Pipeline] Harvesting top ${PAGES * 200} skills from https://skills.sh/api/skills/all-time/...`);
+  console.log(`[Pipeline] Harvesting top ${PAGES * 200} skills from https://skills.sh/api/skills/all-time/ (0-indexed)...`);
   const allSkills = [];
   const seen = new Set();
 
-  for (let page = 1; page <= PAGES; page++) {
+  for (let page = 0; page < PAGES; page++) {
     const url = `https://skills.sh/api/skills/all-time/${page}`;
-    console.log(`  Fetching page ${page}/${PAGES}...`);
+    console.log(`  Fetching page ${page + 1}/${PAGES} (api page ${page})...`);
     const res = await fetchWithBackoff(url);
 
     if (!res.ok) {
@@ -168,6 +170,7 @@ async function harvestUpstreamSkills() {
           allSkills.push(item);
         }
       }
+      if (data.hasMore === false) break;
     } catch (err) {
       console.warn(`  Failed to parse JSON for page ${page}: ${err.message}`);
       if (fs.existsSync(SNAPSHOT_PATH)) {
@@ -186,6 +189,162 @@ async function harvestUpstreamSkills() {
   console.log(`[Pipeline] Harvested ${allSkills.length} unique skills. Snapshot saved to ${SNAPSHOT_PATH}.`);
 
   return allSkills;
+}
+
+/**
+ * Canonical risk-level -> audit status mapper (zero fake data).
+ * - SAFE / LOW -> 'pass'
+ * - MEDIUM -> 'warn'
+ * - HIGH / CRITICAL -> 'fail'
+ * - missing / unknown -> 'unverified'
+ */
+function mapRiskLevelToStatus(rawRisk) {
+  const level = String(rawRisk || '').toUpperCase().trim();
+  if (level === 'SAFE' || level === 'LOW') return { status: 'pass', riskLevel: level === 'SAFE' ? 'NONE' : 'LOW' };
+  if (level === 'MEDIUM') return { status: 'warn', riskLevel: 'MEDIUM' };
+  if (level === 'HIGH' || level === 'CRITICAL') return { status: 'fail', riskLevel: level };
+  return { status: 'unverified', riskLevel: 'NONE' };
+}
+
+function mapProviderAudit(providerName, record) {
+  if (!record || !record.result) {
+    return {
+      provider: providerName,
+      status: 'unverified',
+      riskLevel: 'NONE',
+      summary: `No upstream ${providerName} audit available`,
+      auditedAt: '',
+    };
+  }
+  const analyzedAt = record.analyzedAt || record.result.analysis_timestamp || '';
+
+  if (providerName === 'Socket') {
+    const alertCount = Number(record.result.alertCount ?? (Array.isArray(record.result.alerts) ? record.result.alerts.length : 0));
+    if (Number.isNaN(alertCount)) {
+      return {
+        provider: providerName,
+        status: 'unverified',
+        riskLevel: 'NONE',
+        summary: 'Socket alert count missing',
+        auditedAt: analyzedAt,
+      };
+    }
+    if (alertCount === 0) {
+      return {
+        provider: providerName,
+        status: 'pass',
+        riskLevel: 'LOW',
+        summary: '0 supply-chain alerts detected',
+        auditedAt: analyzedAt,
+      };
+    }
+    const alerts = Array.isArray(record.result.alerts) ? record.result.alerts : [];
+    const hasHighOrCritical = alerts.some((a) => /^(high|critical)$/i.test(String(a?.severity || a?.level || '')));
+    return {
+      provider: providerName,
+      status: hasHighOrCritical ? 'fail' : 'warn',
+      riskLevel: hasHighOrCritical ? 'HIGH' : 'MEDIUM',
+      summary: `${alertCount} supply-chain alert(s) detected`,
+      auditedAt: analyzedAt,
+    };
+  }
+
+  const rawRisk = record.result.overall_risk_level;
+  const { status, riskLevel } = mapRiskLevelToStatus(rawRisk);
+  const summary =
+    record.result.summary ||
+    record.result.gemini_analysis?.summary ||
+    (status === 'unverified' ? `No ${providerName} risk verdict available` : `Risk level: ${rawRisk}`);
+  return {
+    provider: providerName,
+    status,
+    riskLevel,
+    summary: String(summary).slice(0, 280),
+    auditedAt: analyzedAt,
+  };
+}
+
+function buildAuditFields(auditRecord) {
+  const audits = [
+    mapProviderAudit('Gen Agent Trust Hub', auditRecord?.agentTrustHub || null),
+    mapProviderAudit('Socket', auditRecord?.socket || null),
+    mapProviderAudit('Snyk', auditRecord?.snyk || null),
+  ];
+
+  let auditStatus = 'unverified';
+  if (audits.some((a) => a.status === 'fail')) {
+    auditStatus = 'fail';
+  } else if (audits.some((a) => a.status === 'warn')) {
+    auditStatus = 'warn';
+  } else if (audits.every((a) => a.status === 'pass')) {
+    auditStatus = 'pass';
+  }
+
+  return { auditStatus, audits };
+}
+
+/**
+ * Stage 1b: Harvesting real security audits from https://skills.sh/api/audits/0..19
+ */
+async function harvestUpstreamAudits() {
+  const auditMap = new Map();
+
+  if (IS_OFFLINE) {
+    if (fs.existsSync(AUDITS_SNAPSHOT_PATH)) {
+      const rows = JSON.parse(fs.readFileSync(AUDITS_SNAPSHOT_PATH, 'utf8'));
+      for (const row of rows) {
+        const key = `${row.source}/${row.skillId || row.name}`;
+        auditMap.set(key, row);
+      }
+      console.log(`[Pipeline] Loaded ${auditMap.size} audit records from local snapshot.`);
+    } else {
+      console.log('[Pipeline] Offline mode: no audit snapshot found; skills will be marked unverified.');
+    }
+    return auditMap;
+  }
+
+  console.log(`[Pipeline] Harvesting security audits from https://skills.sh/api/audits/ (0..${AUDIT_PAGES - 1})...`);
+  const allRows = [];
+
+  for (let page = 0; page < AUDIT_PAGES; page++) {
+    const url = `https://skills.sh/api/audits/${page}`;
+    const res = await fetchWithBackoff(url);
+    if (!res.ok) {
+      console.warn(`  Audit page ${page} failed (HTTP ${res.status}). Stopping audit harvest.`);
+      break;
+    }
+    try {
+      const data = JSON.parse(res.text);
+      const rows = Array.isArray(data.skills) ? data.skills : [];
+      for (const row of rows) {
+        const key = `${row.source}/${row.skillId || row.name}`;
+        if (!auditMap.has(key)) {
+          auditMap.set(key, row);
+          allRows.push(row);
+        }
+      }
+      if (data.hasMore === false) break;
+    } catch (err) {
+      console.warn(`  Failed to parse audit page ${page}: ${err.message}`);
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 80));
+  }
+
+  if (allRows.length > 0) {
+    const dataDir = path.dirname(AUDITS_SNAPSHOT_PATH);
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(AUDITS_SNAPSHOT_PATH, JSON.stringify(allRows, null, 2), 'utf8');
+    console.log(`[Pipeline] Harvested ${auditMap.size} real audit records.`);
+  } else if (fs.existsSync(AUDITS_SNAPSHOT_PATH)) {
+    const rows = JSON.parse(fs.readFileSync(AUDITS_SNAPSHOT_PATH, 'utf8'));
+    for (const row of rows) {
+      auditMap.set(`${row.source}/${row.skillId || row.name}`, row);
+    }
+    console.warn(`[Pipeline] Fell back to ${auditMap.size} cached audit records.`);
+  }
+
+  return auditMap;
 }
 
 /**
@@ -487,7 +646,7 @@ function getKnownHubPath(source, skillId) {
 /**
  * Stage 2 & 3: Probing and Enriching Skills
  */
-async function probeAndEnrichSkills(rawItems) {
+async function probeAndEnrichSkills(rawItems, auditMap = new Map()) {
   console.log(`[Pipeline] Sorting and enriching ${rawItems.length} skills (Concurrency: ${CONCURRENCY})...`);
 
   // Sort strictly descending by install count
@@ -615,6 +774,8 @@ async function probeAndEnrichSkills(rawItems) {
     const criticality = inferCriticality(rank);
     const { distributionMode, license: finalLicense, licenseType } = resolveDistributionMode(license);
 
+    const { auditStatus, audits } = buildAuditFields(auditMap.get(`${source}/${skillId}`));
+
     return {
       id: `${source}/${skillId}`,
       slug,
@@ -648,30 +809,8 @@ async function probeAndEnrichSkills(rawItems) {
       licenseType,
       distributionMode,
       spdxId: distributionMode === 'mirror' ? finalLicense : undefined,
-      auditStatus: 'pass',
-      audits: [
-        {
-          provider: 'Gen Agent Trust Hub',
-          status: 'pass',
-          riskLevel: 'LOW',
-          summary: 'Verified zero-leak procedural guidance',
-          auditedAt: new Date().toISOString(),
-        },
-        {
-          provider: 'Socket',
-          status: 'pass',
-          riskLevel: 'LOW',
-          summary: 'No malicious dependencies detected',
-          auditedAt: new Date().toISOString(),
-        },
-        {
-          provider: 'Snyk',
-          status: 'pass',
-          riskLevel: 'LOW',
-          summary: 'Passed code and schema security scan',
-          auditedAt: new Date().toISOString(),
-        },
-      ],
+      auditStatus,
+      audits,
       supportedAgents: ALL_SUPPORTED_AGENTS,
       topics: mapTopics(category),
       isInstalled: false,
@@ -771,6 +910,8 @@ function emitArtifacts(skills) {
       license: s.license,
       distributionMode: s.distributionMode,
       isUpstreamReachable: s.isUpstreamReachable,
+      auditStatus: s.auditStatus || 'unverified',
+      audits: Array.isArray(s.audits) ? s.audits : [],
     };
   }
   fs.writeFileSync(OUT_HUB, JSON.stringify(manifest, null, 2), 'utf8');
@@ -805,7 +946,8 @@ async function main() {
   console.log('================================================================');
 
   const rawItems = await harvestUpstreamSkills();
-  const enrichedSkills = await probeAndEnrichSkills(rawItems);
+  const auditMap = await harvestUpstreamAudits();
+  const enrichedSkills = await probeAndEnrichSkills(rawItems, auditMap);
   emitArtifacts(enrichedSkills);
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(2);

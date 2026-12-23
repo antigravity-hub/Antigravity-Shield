@@ -4,7 +4,7 @@
  */
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ShieldCheck, ChevronDown, Check, Shield, AlertTriangle, Lock, Zap } from 'lucide-react';
+import { ShieldCheck, ChevronDown, Check, Shield, AlertTriangle, Lock, Zap, ShieldAlert, HelpCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 export interface SecurityAuditOption {
@@ -17,9 +17,9 @@ export interface SecurityAuditOption {
 export const SECURITY_AUDIT_OPTIONS: SecurityAuditOption[] = [
   {
     id: 'passed_only',
-    label: 'Shield Clean (All Passed)',
+    label: 'All 3 Providers Passed',
     icon: <Check className="w-3.5 h-3.5 text-emerald-500" />,
-    badge: '100% Pass',
+    badge: '3/3 Pass',
   },
   {
     id: 'gen_trust_hub_pass',
@@ -38,8 +38,23 @@ export const SECURITY_AUDIT_OPTIONS: SecurityAuditOption[] = [
   },
   {
     id: 'snyk_warn',
-    label: 'Snyk: Warn',
+    label: 'Snyk: Warn (Medium)',
     icon: <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />,
+  },
+  {
+    id: 'snyk_fail',
+    label: 'Snyk: Fail (High/Critical)',
+    icon: <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />,
+  },
+  {
+    id: 'any_fail',
+    label: 'Any Provider: Fail',
+    icon: <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />,
+  },
+  {
+    id: 'unverified',
+    label: 'Unverified (Not Scanned)',
+    icon: <HelpCircle className="w-3.5 h-3.5 text-slate-400" />,
   },
 ];
 
