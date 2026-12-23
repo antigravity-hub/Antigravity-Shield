@@ -15,12 +15,13 @@ interface QuotaItemProps {
     percentage: number;
     resetTime?: string;
     isProtected?: boolean;
+    isWeeklyLocked?: boolean;
     liveLimit?: LiveLimitStatus;
     className?: string;
     Icon?: React.ComponentType<{ size?: number; className?: string }>;
 }
 
-export function QuotaItem({ label, percentage, resetTime, isProtected, liveLimit, className, Icon }: QuotaItemProps) {
+export function QuotaItem({ label, percentage, resetTime, isProtected, isWeeklyLocked, liveLimit, className, Icon }: QuotaItemProps) {
     const { t } = useTranslation();
     const liveState = getLiveLimitState(liveLimit);
     const showLiveIssue = liveState.shouldShow;
@@ -172,6 +173,16 @@ export function QuotaItem({ label, percentage, resetTime, isProtected, liveLimit
                     showLiveIssue ? "w-[58px]" : "w-[28px]",
                     showLiveIssue ? (liveState.isActive ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300") : getTextColorClass(percentage)
                 )}>
+                    {isWeeklyLocked && (
+                        <span
+                            title={t(
+                                'accounts.weekly_locked_chip_tooltip',
+                                'Weekly quota is exhausted (0%). This bar shows the 5-hour rolling window.'
+                            )}
+                        >
+                            <Lock className="w-2.5 h-2.5 text-rose-500" />
+                        </span>
+                    )}
                     {isProtected && (
                         <span title={t('accounts.quota_protected')}><Lock className="w-2.5 h-2.5 text-amber-500" /></span>
                     )}

@@ -490,4 +490,57 @@ export function getAccountExhaustionKind(account: Account): AccountExhaustionKin
     return hasWeeklyRemaining ? 'five_hour' : 'full';
 }
 
+export interface ModelFiveHourQuota {
+    percentage: number;
+    resetTime?: string;
+    isWeeklyLocked: boolean;
+}
+
+const FIVE_HOUR_WINDOW_CAP_MS = 5.5 * 60 * 60 * 1000;
+
+/**
+ * Resolves the true 5-hour quota and reset timestamp for a model chip in the table.
+ * Prefers the explicit 5H bucket from `quota_groups` so weekly limits/timers do not
+ * leak into the 5H column, while reporting `isWeeklyLocked` separately when weekly is 0%.
+ */
+export function resolveModelFiveHourQuota(
+    account: Account,
+    modelId: string,
+    modelData?: { percentage?: number; reset_time?: string }
+): ModelFiveHourQuota {
+    const id = modelId.toLowerCase();
+    const category: 'gemini' | 'claude' =
+        id.startsWith('claude') || id.startsWith('gpt') ? 'claude' : 'gemini';
+
+    const quotaGroups = account.quota?.quota_groups;
+    const fiveHourPct = getBucketPercentage(quotaGroups, category, '5h');
+    const weeklyPct = getBucketPercentage(quotaGroups, category, 'weekly');
+    const fiveHourCycle = getAccountCycleReset(account, 'five_hour', category);
+    const isWeeklyLocked = weeklyPct !== null && weeklyPct <= 0;
+
+    if (fiveHourPct !== null) {
+        return {
+            percentage: fiveHourPct,
+            resetTime: fiveHourCycle.resetTime ?? undefined,
+            isWeeklyLocked,
+        };
+    }
+
+    const rawReset = modelData?.reset_time;
+    const isWithinFiveHourWindow = (() => {
+        if (!rawReset) return false;
+        const target = new Date(rawReset).getTime();
+        if (!Number.isFinite(target) || target <= 0) return false;
+        const diffMs = target - Date.now();
+        return diffMs > 0 && diffMs <= FIVE_HOUR_WINDOW_CAP_MS;
+    })();
+
+    return {
+        percentage: modelData?.percentage ?? 0,
+        resetTime: isWithinFiveHourWindow ? rawReset : undefined,
+        isWeeklyLocked,
+    };
+}
+
+
 

@@ -55,7 +55,7 @@ import { QuotaItem } from './QuotaItem';
 import { WeeklyCountdown } from './WeeklyCountdown';
 import { MODEL_CONFIG, sortModels, getModelProtectionKey, resolveQuotaModels, ensurePinnedImageSelector, getModelShortDisplayName } from '../../config/modelConfig';
 import { categorizeModel } from '../../utils/modelCategory';
-import { getAccountExhaustionKind, getAccountFiveHourReset, isHydrogenOnlyTier } from '../../utils/quota';
+import { getAccountExhaustionKind, isHydrogenOnlyTier, resolveModelFiveHourQuota } from '../../utils/quota';
 import { clusterAccountsByFamily, FamilyGroup } from '../../utils/familyGroup';
 import { cn } from '../../utils/cn';
 import { getValidationBlockedStatusLabel, isValidationBlockedTos } from './accountValidationStatus';
@@ -915,12 +915,14 @@ function AccountRowContent({
                 )}>
                     {displayModels.map((model) => {
                         const modelData = model.data;
+                        const fiveHourModel = resolveModelFiveHourQuota(account, model.id, modelData);
                         return (
                             <QuotaItem
                                 key={model.id}
                                 label={model.label}
-                                percentage={modelData?.percentage || 0}
-                                resetTime={modelData?.reset_time}
+                                percentage={fiveHourModel.percentage}
+                                resetTime={fiveHourModel.resetTime}
+                                isWeeklyLocked={fiveHourModel.isWeeklyLocked}
                                 isProtected={isModelProtected(account.protected_models, model.protectedKey)}
                                 liveLimit={getLiveLimitForModel(account, model.id, model.protectedKey)}
                                 Icon={MODEL_CONFIG[model.id]?.Icon || Bot}
@@ -932,78 +934,6 @@ function AccountRowContent({
         </td>
     );
 };
-
-    const renderFiveHourCell = () => {
-        if (account.validation_blocked) {
-            return (
-                <td key="five_hour" className={cn(
-                    "px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]",
-                    isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
-                )}>
-                    <span className="text-[11px] text-amber-600/70 dark:text-amber-400/70 font-mono px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">
-                        —
-                    </span>
-                </td>
-            );
-        }
-
-        const fiveHour = getAccountFiveHourReset(account, quotaProvider);
-        if (!fiveHour.isAvailable) {
-            return (
-                <td key="five_hour" className={cn(
-                    "px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]",
-                    isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
-                )}>
-                    <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
-                        {t('accounts.table.n_a_free', "N/A (Free)")}
-                    </span>
-                </td>
-            );
-        }
-        const isReady = fiveHour.isReady;
-        const isWarmed = fiveHour.isWarmed;
-        const formattedRemaining = `${fiveHour.hoursInDay}h ${fiveHour.minutesInHour}m`;
-        const readyTooltip = `${quotaProvider.toUpperCase()} 5H: ${t('accounts.five_hour_ready_tooltip', 'Quota fully available (No waiting time)')}`;
-        const warmedTooltip = `${quotaProvider.toUpperCase()} 5H: ${t('accounts.five_hour_warmed_tooltip', {
-            time: formattedRemaining,
-            defaultValue: `Warm (100% Available) — 5H Reset in ${formattedRemaining}`,
-        })}`;
-        const countdownTooltip = fiveHour.resetTime
-            ? `${quotaProvider.toUpperCase()} 5H Reset: ${new Date(fiveHour.resetTime).toLocaleString()}`
-            : readyTooltip;
-
-        return (
-            <td key="five_hour" className={cn(
-                "px-2 py-1 align-middle whitespace-nowrap w-[86px] min-w-[80px]",
-                isFamilyMember && isLastInFamily && "border-b-2 border-dashed border-[var(--color-badge-border)]"
-            )}>
-                <div className="flex items-center gap-1.5" title={isWarmed ? warmedTooltip : (isReady ? readyTooltip : countdownTooltip)}>
-                    {isWarmed ? (
-                        <div className="flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            <span className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
-                                {formattedRemaining}
-                            </span>
-                        </div>
-                    ) : isReady ? (
-                        <div className="flex items-center gap-1">
-                            <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-accent)' }} strokeWidth={2.5} />
-                            <span className="font-mono text-xs font-bold text-[var(--color-accent)]">
-                                {t('common.ready', 'Ready')}
-                            </span>
-                        </div>
-                    ) : (
-                        <div className="flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-                            <span className="font-mono text-xs font-bold text-cyan-600 dark:text-cyan-400">
-                                {formattedRemaining}
-                            </span>
-                        </div>
-                    )}
-                </div>
-            </td>
-        );
-    };
 
     const renderWeeklyCell = () => {
         if (account.validation_blocked) {
@@ -1050,7 +980,6 @@ function AccountRowContent({
             {columnOrder.map((colId) => {
                 if (colId === 'email') return renderEmailCell();
                 if (colId === 'models') return renderModelsCell();
-                if (colId === 'five_hour') return renderFiveHourCell();
                 if (colId === 'weekly') return renderWeeklyCell();
                 if (colId === 'last_used' && showLastUsed) return renderLastUsedCell();
                 return null;
@@ -1101,7 +1030,7 @@ function AccountRowContent({
  * Account Table Component
  * 支持拖拽排序、多选、批量操作等功能
  */
-const DEFAULT_COLUMN_ORDER = ['email', 'models', 'five_hour', 'weekly', 'last_used'];
+const DEFAULT_COLUMN_ORDER = ['email', 'models', 'weekly', 'last_used'];
 
 function AccountTable({
     accounts,
@@ -1156,7 +1085,6 @@ function AccountTable({
         const defaults: Record<string, number> = {
             email: 220,
             models: 420,
-            five_hour: 90,
             weekly: 120,
             last_used: 90,
         };
@@ -1183,7 +1111,6 @@ function AccountTable({
         const minWidths: Record<string, number> = {
             email: 140,
             models: 280,
-            five_hour: 72,
             weekly: 100,
             last_used: 72,
         };
@@ -1316,27 +1243,22 @@ function AccountTable({
                     style={{ width: `${columnWidths.models ?? 420}px` }}
                     className="relative px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[260px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
                 >
-                    <div className="flex items-center gap-1 pr-2">
-                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
-                        <span>{t('accounts.table.quota')}</span>
+                    <div className="flex items-center justify-between gap-1 pr-2">
+                        <div className="flex items-center gap-1">
+                            <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
+                            <span>{t('accounts.table.five_hour_quota', '5H Quota')}</span>
+                        </div>
+                        <HelpTooltip
+                            text={t(
+                                'accounts.table.five_hour_info_tooltip',
+                                'Shows each model’s 5-hour rolling quota and reset timer. Weekly limits and 7-day cycle progress appear in Weekly Reset.'
+                            )}
+                            placement="bottom"
+                            iconSize={13}
+                            className="shrink-0 normal-case"
+                        />
                     </div>
                     {renderResizeHandle('models')}
-                </th>
-            );
-        }
-        if (colId === 'five_hour') {
-            return (
-                <th
-                    key="five_hour"
-                    {...commonHeaderProps}
-                    style={{ width: `${columnWidths.five_hour ?? 90}px` }}
-                    className="relative px-2 py-1 text-left rtl:text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider min-w-[72px] whitespace-nowrap cursor-grab active:cursor-grabbing select-none hover:bg-gray-100 dark:hover:bg-base-300 transition-colors"
-                >
-                    <div className="flex items-center gap-1 pr-2">
-                        <GripVertical className="w-3 h-3 text-gray-400 opacity-60 shrink-0" />
-                        <span>{t('accounts.table.five_hour_countdown', '5H Reset')}</span>
-                    </div>
-                    {renderResizeHandle('five_hour')}
                 </th>
             );
         }
