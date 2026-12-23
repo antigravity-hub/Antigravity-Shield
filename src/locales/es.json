@@ -369,8 +369,8 @@
     "verification_direct_hint": "Google requires identity confirmation. Use 'Verify in Browser' for instant one-click authentication, then click Re-check.",
     "widget_best": {
       "dynamic_fleet_routing": "Dynamic Fleet Routing",
-      "gt_20m": "&gt;20m",
-      "gt_20m_2": "&gt;20m"
+      "gt_20m": ">20m",
+      "gt_20m_2": ">20m"
     },
     "widget_current": {
       "active_target_engine": "Active Target Engine",
@@ -383,7 +383,32 @@
     },
     "pool": "POOL",
     "attention": "ATTENTION",
-    "healthy": "HEALTHY"
+    "healthy": "HEALTHY",
+    "watchtower": {
+      "title": "Session Watchtower",
+      "subtitle": "Detects quota-blocked, error-halted, and stalled conversations across IDE, Platform & CLI",
+      "needs_attention_badge": "{{count}} Need Attention",
+      "all_clear_badge": "All Clear",
+      "active_badge": "{{count}} Active",
+      "filter_all": "All",
+      "state_ready": "Ready to Resume",
+      "state_quota": "Quota Blocked",
+      "state_error": "Error Halted",
+      "state_stalled": "Stalled",
+      "state_active": "Active",
+      "resets_in": "Resets in",
+      "reset_passed": "Reset passed",
+      "open_project": "Open Project",
+      "copy_continue": "Copy \"continue\"",
+      "copied_continue": "Copied \"continue\" prompt",
+      "copied_id": "Conversation ID copied",
+      "copy_failed": "Clipboard copy failed",
+      "no_workspace": "No workspace path linked to this session",
+      "scan_error": "Could not scan conversation health right now.",
+      "empty_healthy": "All tracked projects in this window are healthy — zero halted or stalled sessions."
+    },
+    "export_short": "Export",
+    "kpi_section_label": "Fleet quota metrics"
   },
   "accounts": {
     "sync_freshness": {
@@ -665,7 +690,9 @@
       "active": "Active",
       "trial_account": "Trial Account",
       "trial": "trial",
-      "n_a_free": "N/A (Free)"
+      "n_a_free": "N/A (Free)",
+      "five_hour_quota": "Cuota 5H",
+      "five_hour_info_tooltip": "Muestra la cuota móvil de 5 horas y el temporizador de reinicio de cada modelo. Los límites semanales aparecen en Reinicio semanal."
     },
     "drag_to_reorder": "Arrastre para reordenar las cuentas",
     "empty": {
@@ -830,7 +857,8 @@
     "no_recent_projects_hint": "Usa «Elegir carpeta» arriba para abrir cualquier carpeta.",
     "used_by_this_account": "Usado por esta cuenta",
     "all_recent_projects": "Otros proyectos recientes",
-    "used_ago": "Hace {{time}}"
+    "used_ago": "Hace {{time}}",
+    "weekly_locked_chip_tooltip": "La cuota semanal está agotada (0%). Esta barra muestra la ventana de 5 horas."
   },
   "settings": {
     "save": "Guardar Configuración",
@@ -1786,7 +1814,7 @@
       "endpoint": "Endpoint:",
       "active_accounts": "Cuentas Activas",
       "failover_latency": "Latencia de Conmutación por Error",
-      "lt_50ms": "&lt; 50ms",
+      "lt_50ms": "< 50ms",
       "protocol_support": "Soporte de Protocolos",
       "openai_claude": "OpenAI / Claude",
       "zero_leak_guard": "Zero-Leak Guard",
@@ -1794,7 +1822,7 @@
       "plug_any_downstream_client_dir": "Plug any downstream client directly into these local endpoints.",
       "auth_bearer_token": "Auth: Bearer Token",
       "cursor_ai_quick_setup": "Cursor AI Quick Setup",
-      "settings_gt_models_gt_openai_a": "Settings &gt; Models &gt; OpenAI API Key",
+      "settings_gt_models_gt_openai_a": "Settings > Models > OpenAI API Key",
       "claude_code_cli_setup": "Claude Code CLI Setup",
       "terminal_environment": "Terminal Environment",
       "export_anthropic_base_url": "export ANTHROPIC_BASE_URL=\"",
@@ -1824,7 +1852,7 @@
       "cooldown_actions": "Cooldown Actions",
       "reset_active_429_timers": "Reset active 429 timers",
       "clear": "Clear",
-      "active_cooldown_pool_amp_count": "Active Cooldown Pool &amp; Countdown Timers",
+      "active_cooldown_pool_amp_count": "Active Cooldown Pool & Countdown Timers",
       "all_accounts_healthy": "All accounts healthy",
       "zero_active_429_cooldowns_all_": "Zero active 429 cooldowns. All accounts in pool are available for high-throughput dispatch.",
       "status_429_quota_exhausted": "Status 429 Quota Exhausted",
@@ -1838,7 +1866,7 @@
       "blocked": "Blocked",
       "isolated_from_rotation": "Isolated from rotation:",
       "no_detailed_quota_stats_receiv": "No detailed quota stats received yet.",
-      "rotation_amp_sticky_session_po": "Rotation &amp; Sticky Session Policies",
+      "rotation_amp_sticky_session_po": "Rotation & Sticky Session Policies",
       "clear_session_bindings": "Clear Session Bindings",
       "scheduling_strategy": "Scheduling Strategy",
       "balanced_priority_tiered": "Balanced (Priority Tiered)",
@@ -1858,7 +1886,7 @@
     },
     "diagnostics": {
       "gateway_health": "Gateway Health",
-      "healthy_amp_responsive": "Healthy &amp; Responsive",
+      "healthy_amp_responsive": "Healthy & Responsive",
       "offline": "Offline",
       "ping_latency": "Ping Latency",
       "stream_engine": "Stream Engine",
@@ -1890,7 +1918,7 @@
       "no_text_content_returned": "No text content returned.",
       "copy_response": "Copy Response",
       "probe_failed": "Probe Failed",
-      "live_gateway_traffic_amp_reque": "Live Gateway Traffic &amp; Request Logs",
+      "live_gateway_traffic_amp_reque": "Live Gateway Traffic & Request Logs",
       "sse_real_time_stream": "SSE Real-Time Stream"
     },
     "monitor": {
@@ -1910,7 +1938,7 @@
       "associated_with_google_account": "associated with Google account quota limits or bans."
     },
     "routing": {
-      "model_routing_presets_amp_alia": "Model Routing Presets &amp; Alias Normalizer",
+      "model_routing_presets_amp_alia": "Model Routing Presets & Alias Normalizer",
       "normalize_incoming_model_names": "Normalize incoming model names from Cursor and CLI clients to active upstream Google models.",
       "presets": "Presets:",
       "apply_preset": "Apply Preset",
@@ -1919,7 +1947,7 @@
       "intercept_specific_request_mod": "Intercept specific request model identifiers and dynamically reroute to upstream models.",
       "custom_aliases": "Custom Aliases",
       "request_model_name_e_g_my_cust": "Request Model Name (e.g. my-custom-model)",
-      "rarr": "&rarr;",
+      "rarr": "→",
       "target_upstream_e_g_gemini_3_f": "Target Upstream (e.g. gemini-3-flash)",
       "add_mapping": "Añadir mapeo",
       "no_custom_model_aliases_regist": "No custom model aliases registered. Standard built-in mappings are active below.",
@@ -1932,26 +1960,26 @@
       "delete": "Delete",
       "standard_built_in_normalizatio": "Standard Built-in Normalization Table (Native Rust Engine)",
       "always_active_in_background": "Always active in background",
-      "rarr_2": "&rarr;",
-      "supported_models_directory_amp": "Supported Models Directory &amp; Code Generator",
+      "rarr_2": "→",
+      "supported_models_directory_amp": "Supported Models Directory & Code Generator",
       "integration_snippet": "Integration Snippet ("
     },
     "settings": {
-      "core_network_amp_listener_conf": "Core Network &amp; Listener Configuration",
+      "core_network_amp_listener_conf": "Core Network & Listener Configuration",
       "stop_proxy_to_change_port": "Stop proxy to change port",
       "default_8045_or_8765": "Default: 8045 or 8765",
       "30_to_7200_seconds_recommended": "30 to 7200 seconds (recommended: 120s for code generation)",
       "startup_behavior": "Startup Behavior",
       "auto_start_on_app_launch": "Auto-start on app launch",
       "automatically_activates_the_ga": "Automatically activates the gateway upon launching Antigravity Shield.",
-      "authentication_amp_access_cont": "Authentication &amp; Access Control",
+      "authentication_amp_access_cont": "Authentication & Access Control",
       "proxy_api_key_bearer_token": "Proxy API Key (Bearer Token)",
       "save": "Save",
       "cancel": "Cancel",
       "edit": "Edit",
       "regenerate": "Regenerate",
       "copy": "Copy",
-      "required_in_authorization_bear": "Required in Authorization: Bearer &lt;key&gt; header when auth is enabled.",
+      "required_in_authorization_bear": "Required in Authorization: Bearer <key> header when auth is enabled.",
       "admin_dashboard_password": "Admin Dashboard Password",
       "save_2": "Save",
       "cancel_2": "Cancel",
@@ -1959,7 +1987,7 @@
       "enter_new_admin_password": "Introduce la nueva contraseña de administrador",
       "none_open_access": "None (Open access)",
       "protects_management_web_endpoi": "Protects management web endpoints and remote monitoring views.",
-      "cloudflared_zero_trust_tunnel_": "Cloudflared Zero-Trust Tunnel (Egress &amp; Remote Access)",
+      "cloudflared_zero_trust_tunnel_": "Cloudflared Zero-Trust Tunnel (Egress & Remote Access)",
       "securely_expose_your_local_pro": "Securely expose your local proxy to your mobile devices or remote servers without opening router ports.",
       "installing": "Installing...",
       "install_cloudflared": "Install Cloudflared",
@@ -1978,7 +2006,7 @@
       "no_key_set": "No key set"
     },
     "page": {
-      "local_high_performance_ai_gate": "Local High-Performance AI Gateway with Zero-Leak Telemetry &amp; Universal Protocol Mapping",
+      "local_high_performance_ai_gate": "Local High-Performance AI Gateway with Zero-Leak Telemetry & Universal Protocol Mapping",
       "your_saved_presets": "Your Saved Presets",
       "no_custom_presets_saved_yet": "No custom presets saved yet.",
       "rules_mapped": "rules mapped",

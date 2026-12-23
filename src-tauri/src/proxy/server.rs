@@ -758,7 +758,8 @@ impl AxumServer {
             .route(
                 "/argon-override",
                 get(admin_toolkit_get_argon_override).post(admin_toolkit_set_argon_override),
-            );
+            )
+            .route("/watchtower", get(admin_toolkit_watchtower));
 
         // 2. 构建管理 API (强制鉴权)
         let admin_routes = Router::new()
@@ -3091,6 +3092,42 @@ async fn admin_toolkit_set_argon_override(
         "tier": tier,
         "target_model": target
     }))
+}
+
+#[derive(Deserialize)]
+struct WatchtowerQuery {
+    hours: Option<u64>,
+    source: Option<String>,
+    include_active: Option<bool>,
+}
+
+async fn admin_toolkit_watchtower(
+    Query(query): Query<WatchtowerQuery>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let report = tokio::task::spawn_blocking(move || {
+        crate::modules::session_watchdog::scan_session_watchtower(
+            query.hours,
+            query.source,
+            query.include_active,
+        )
+    })
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse {
+                error: e.to_string(),
+            }),
+        )
+    })?
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse { error: e }),
+        )
+    })?;
+
+    Ok(Json(report))
 }
 
 #[derive(Deserialize)]

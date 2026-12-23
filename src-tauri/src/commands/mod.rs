@@ -1853,6 +1853,24 @@ pub async fn get_project_conversation_activity(
     .map_err(|e| e.to_string())?
 }
 
+/// Scan IDE / Platform / CLI conversations for quota-blocked, error-halted, stalled, or active sessions
+#[tauri::command]
+pub async fn get_session_watchtower(
+    hours: Option<u64>,
+    source_filter: Option<String>,
+    include_active: Option<bool>,
+) -> Result<crate::modules::session_watchdog::SessionWatchtowerReport, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::modules::session_watchdog::scan_session_watchtower(
+            hours,
+            source_filter,
+            include_active,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// List configured/running isolated IDE slots (slot_1..slot_4)
 #[tauri::command]
 pub async fn get_active_ide_slots() -> Result<Vec<crate::modules::integration::IdeSlotInfo>, String> {

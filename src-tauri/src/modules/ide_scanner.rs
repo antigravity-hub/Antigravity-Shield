@@ -862,7 +862,7 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn normalize_workspace_key(raw: &str) -> (String, String) {
+pub(crate) fn normalize_workspace_key(raw: &str) -> (String, String) {
     let mut s = raw.trim().to_string();
     if let Some(stripped) = s.strip_prefix("file:///") {
         s = stripped.to_string();
@@ -887,7 +887,7 @@ fn project_activity_file() -> Option<PathBuf> {
         .map(|d| d.join("project_activity.json"))
 }
 
-fn load_project_activity_map() -> std::collections::HashMap<String, Vec<ProjectAccountTouch>> {
+pub(crate) fn load_project_activity_map() -> std::collections::HashMap<String, Vec<ProjectAccountTouch>> {
     let Some(path) = project_activity_file() else {
         return std::collections::HashMap::new();
     };
@@ -955,7 +955,7 @@ fn record_project_account_activity(workspaces: &[String], email: &str, ide_name:
     }
 }
 
-fn parse_summary_timestamp(raw: &str) -> i64 {
+pub(crate) fn parse_summary_timestamp(raw: &str) -> i64 {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return 0;

@@ -752,6 +752,7 @@ pub fn run() {
             commands::sync_agy_chat_junctions,
             commands::cleanup_stale_agy_daemons,
             commands::get_project_conversation_activity,
+            commands::get_session_watchtower,
             commands::get_active_ide_slots,
             commands::launch_isolated_ide_slot,
             commands::switch_ide_slot_account,
