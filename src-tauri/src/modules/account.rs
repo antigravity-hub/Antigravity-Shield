@@ -2329,14 +2329,12 @@ pub fn get_active_target_accounts() -> Result<crate::models::ActiveTargetAccount
         })
     };
 
-    // 3. CLI (agy)
-    let agy = index.active_cli_account_id.clone().filter(|id| is_account_id_activeable(id)).or_else(|| {
-        if index.current_target_ide.as_deref() == Some("agy") || index.current_target_ide.as_deref() == Some("cli") {
-            index.current_account_id.clone().filter(|id| is_account_id_activeable(id))
-        } else {
-            None
-        }
-    });
+    // 3. CLI (agy) — only report an explicit active CLI binding; do not fall back
+    //    to `current_account_id` just because `current_target_ide` remained on "agy"/"cli".
+    let agy = index
+        .active_cli_account_id
+        .clone()
+        .filter(|id| is_account_id_activeable(id));
 
     // Clean index if any active targets point to non-activeable accounts
     if let Some(ref id) = index.active_platform_account_id {
