@@ -225,7 +225,6 @@ function SortableAccountRow({
     const hasAnyActiveTarget = useAccountStore((state) => state.hasAnyActiveTarget);
     const isAnyActive = hasAnyActiveTarget(account.id) || isCurrent;
     const exhaustionKind = getAccountExhaustionKind(account);
-    const isExhausted = exhaustionKind !== 'none';
     const {
         attributes,
         listeners,
@@ -256,7 +255,11 @@ function SortableAccountRow({
                 !isDragging && !isAnyActive && !account.validation_blocked && "hover:bg-gray-50 dark:hover:bg-base-200",
                 !isDragging && account.validation_blocked && "hover:bg-amber-500/10 dark:hover:bg-amber-950/30",
                 !isDragging && isAnyActive && !account.validation_blocked && "hover:bg-[rgba(var(--color-accent-rgb),0.08)]",
-                (isExhausted || account.disabled || account.proxy_disabled) && "opacity-60 grayscale bg-slate-50/70 dark:bg-slate-900/40 hover:opacity-85 transition-opacity"
+                (account.disabled || account.proxy_disabled || exhaustionKind === 'full')
+                    ? "opacity-60 grayscale bg-slate-50/70 dark:bg-slate-900/40 hover:opacity-85 transition-opacity"
+                    : exhaustionKind === 'five_hour' && !account.validation_blocked
+                        ? "bg-amber-500/[0.03] dark:bg-amber-950/15 hover:bg-amber-500/[0.06] dark:hover:bg-amber-950/25 transition-colors"
+                        : ""
             )}
         >
             {/* Drag Handle */}
@@ -618,12 +621,17 @@ function AccountRowContent({
 
                     {isExhausted && (
                         <span
-                            className="px-2 py-0.5 rounded-md bg-slate-200/90 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[10px] font-bold flex items-center gap-1 shadow-sm border border-slate-300/60 dark:border-slate-700/60"
+                            className={cn(
+                                "px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 shadow-sm border",
+                                exhaustionKind === 'five_hour'
+                                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                                    : "bg-slate-200/90 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300/60 dark:border-slate-700/60"
+                            )}
                             title={exhaustionKind === 'five_hour'
                                 ? t('dashboard.velocity_gauge.session_exhausted_title', '5-Hour Session Quota Exhausted (0% Remaining)')
                                 : t('accounts.exhausted_tooltip', 'Weekly and 5-hour quotas are exhausted. Waiting for cycle reset.')}
                         >
-                            <Clock className="w-2.5 h-2.5 text-slate-500" />
+                            <Clock className={cn("w-2.5 h-2.5", exhaustionKind === 'five_hour' ? "text-amber-600 dark:text-amber-400" : "text-slate-500")} />
                             <span>
                                 {exhaustionKind === 'five_hour'
                                     ? t('dashboard.velocity_gauge.session_exhausted_badge', '⏳ 5H Quota Exhausted (0%)').replace(/^⏳\s*/, '')
