@@ -32,6 +32,10 @@ export async function getActiveTargetAccounts(): Promise<ActiveTargetAccounts> {
     return await invoke<ActiveTargetAccounts>('get_active_target_accounts').catch(() => ({ platform: null, ide: null, agy: null }));
 }
 
+export async function clearActiveCliAccount(): Promise<void> {
+    return await invoke('clear_active_cli_account');
+}
+
 export async function addAccount(email: string, refreshToken: string): Promise<Account> {
     return await invoke('add_account', { email, refreshToken });
 }

@@ -218,6 +218,12 @@ pub async fn get_active_target_accounts() -> Result<crate::models::ActiveTargetA
     modules::account::get_active_target_accounts()
 }
 
+/// Clears the active CLI (agy) target account binding
+#[tauri::command]
+pub async fn clear_active_cli_account() -> Result<(), String> {
+    modules::account::clear_active_cli_account()
+}
+
 /// Exports accounts (including refresh_token)
 use crate::models::AccountExportResponse;
 

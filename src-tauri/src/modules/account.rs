@@ -2367,6 +2367,16 @@ pub fn get_active_target_accounts() -> Result<crate::models::ActiveTargetAccount
     })
 }
 
+/// Clear active CLI (agy) target account binding
+pub fn clear_active_cli_account() -> Result<(), String> {
+    let mut index = load_account_index()?;
+    if index.active_cli_account_id.is_some() {
+        index.active_cli_account_id = None;
+        save_account_index(&index)?;
+    }
+    Ok(())
+}
+
 /// Update account quota
 pub fn update_account_quota(account_id: &str, quota: QuotaData) -> Result<(), String> {
     let _account_write = lock_account_file_updates()?;

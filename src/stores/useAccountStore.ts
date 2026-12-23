@@ -27,6 +27,7 @@ interface AccountState {
     fetchActiveTargetAccounts: () => Promise<void>;
     isTargetActiveForAccount: (accountId: string, target: 'platform' | 'ide' | 'agy') => boolean;
     hasAnyActiveTarget: (accountId: string) => boolean;
+    clearActiveCliAccount: () => Promise<void>;
     addAccount: (email: string, refreshToken: string) => Promise<void>;
     deleteAccount: (accountId: string) => Promise<void>;
     deleteAccounts: (accountIds: string[]) => Promise<void>;
@@ -99,6 +100,26 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             }
         } catch (e) {
             console.error('Fetch active target accounts failed:', e);
+        }
+    },
+
+    clearActiveCliAccount: async () => {
+        try {
+            await accountService.clearActiveCliAccount();
+            localStorage.removeItem('antigravity_active_agy_account');
+            const currentTargets = { ...get().activeTargetAccounts, agy: null };
+            const updatedAccounts = get().accounts.map(acc => {
+                if (!acc.active_targets?.includes('agy')) return acc;
+                return {
+                    ...acc,
+                    active_targets: acc.active_targets.filter(t => t !== 'agy'),
+                };
+            });
+            set({ activeTargetAccounts: currentTargets, accounts: updatedAccounts });
+            await get().fetchActiveTargetAccounts();
+        } catch (e) {
+            console.error('Clear active CLI account failed:', e);
+            throw e;
         }
     },
 

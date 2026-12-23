@@ -74,7 +74,7 @@ export function AccountActionControls({
     layout = 'table',
 }: AccountActionControlsProps) {
     const { t } = useTranslation();
-    const { isTargetActiveForAccount } = useAccountStore();
+    const { isTargetActiveForAccount, clearActiveCliAccount } = useAccountStore();
     const cooldownUntil = useAccountStore((s) => s.refreshCooldowns[account.id] || 0);
     const [cooldownSecs, setCooldownSecs] = useState<number>(() =>
         cooldownUntil > Date.now() ? Math.ceil((cooldownUntil - Date.now()) / 1000) : 0
@@ -114,7 +114,7 @@ export function AccountActionControls({
         if (isActive) {
             if (target === 'platform') baseLabel = t('accounts.platform_active', 'Antigravity Platform (Active)');
             else if (target === 'ide') baseLabel = t('accounts.ide_active', 'Antigravity IDE (Active)');
-            else baseLabel = t('accounts.cli_active', 'Antigravity CLI (Active)');
+            else baseLabel = t('accounts.cli_active', 'Antigravity CLI (Active) — Click to turn off');
         } else if (target === 'platform') {
             baseLabel = t('accounts.switch_to_platform', 'Switch to Antigravity Platform');
         } else if (target === 'ide') {
@@ -294,20 +294,31 @@ export function AccountActionControls({
                     type="button"
                     className={cn(
                         "p-1 shrink-0 rounded-lg transition-all relative group/btn",
-                        isSwitchDisabled
+                        isSwitchDisabled && !isCliActive
                             ? "opacity-50 cursor-not-allowed"
                             : isCliActive
                                 ? "border font-bold"
                                 : "hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400"
                     )}
-                    style={isCliActive && !isSwitchDisabled ? {
+                    style={isCliActive ? {
                         backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
                         borderColor: 'var(--color-badge-border)',
                         boxShadow: '0 0 10px var(--color-accent-glow)',
                         color: 'var(--color-accent)',
                     } : undefined}
-                    onClick={() => onSwitch('agy')}
-                    disabled={isSwitchDisabled}
+                    onClick={async () => {
+                        if (isCliActive) {
+                            try {
+                                await clearActiveCliAccount();
+                                showToast(t('accounts.cli_deactivated', 'Antigravity CLI turned off'), 'info');
+                            } catch (err) {
+                                showToast(`${t('common.error', 'Error')}: ${err}`, 'error');
+                            }
+                            return;
+                        }
+                        onSwitch('agy');
+                    }}
+                    disabled={isSwitchDisabled && !isCliActive}
                     title={getSwitchTooltip('agy', isCliActive)}
                 >
                     {isCliActive && (

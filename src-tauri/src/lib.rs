@@ -624,6 +624,7 @@ pub fn run() {
             commands::open_device_folder,
             commands::get_current_account,
             commands::get_active_target_accounts,
+            commands::clear_active_cli_account,
             // Quota commands
             commands::fetch_account_quota,
             commands::refresh_all_quotas,
