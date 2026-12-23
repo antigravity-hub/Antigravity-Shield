@@ -219,7 +219,18 @@ function mapProviderAudit(providerName, record) {
   const analyzedAt = record.analyzedAt || record.result.analysis_timestamp || '';
 
   if (providerName === 'Socket') {
-    const alertCount = Number(record.result.alertCount ?? (Array.isArray(record.result.alerts) ? record.result.alerts.length : 0));
+    const hasAlertCount = record.result.alertCount !== undefined && record.result.alertCount !== null;
+    const hasAlertsArray = Array.isArray(record.result.alerts);
+    if (!hasAlertCount && !hasAlertsArray) {
+      return {
+        provider: providerName,
+        status: 'unverified',
+        riskLevel: 'NONE',
+        summary: 'Socket alert data missing',
+        auditedAt: analyzedAt,
+      };
+    }
+    const alertCount = Number(hasAlertCount ? record.result.alertCount : record.result.alerts.length);
     if (Number.isNaN(alertCount)) {
       return {
         provider: providerName,

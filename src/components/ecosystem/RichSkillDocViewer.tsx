@@ -393,7 +393,19 @@ export const RichSkillDocViewer: React.FC<RichSkillDocViewerProps> = ({ skill, r
           <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
               <div className="flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                {aggregateStatus === 'fail' ? (
+                  <ShieldAlert className="w-4 h-4 text-rose-500" />
+                ) : (
+                  <ShieldCheck
+                    className={`w-4 h-4 ${
+                      aggregateStatus === 'pass'
+                        ? 'text-emerald-500'
+                        : aggregateStatus === 'warn'
+                          ? 'text-amber-500'
+                          : 'text-slate-400'
+                    }`}
+                  />
+                )}
                 <span>{t('ecosystem.doc_viewer.official_security_audits', "Official Security Audits")}</span>
               </div>
               <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${headerBadgeClassMap[aggregateStatus]}`}>

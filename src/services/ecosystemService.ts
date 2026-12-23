@@ -290,11 +290,26 @@ export async function syncMarketplaceTelemetry(
   const telemetryEntries: Record<string, any> = {};
   const allUpdates: Partial<SkillItem>[] = [];
 
+  const compactAuditsForCache = (rawAudits: unknown): SkillAuditEntry[] | undefined => {
+    if (!Array.isArray(rawAudits) || rawAudits.length === 0) return undefined;
+    const validAudits = rawAudits as SkillAuditEntry[];
+    if (validAudits.every((a) => !a || a.status === 'unverified')) return undefined;
+    return validAudits.map((a) => ({
+      provider: a.provider,
+      status: a.status,
+      riskLevel: a.riskLevel,
+      summary: a.status === 'unverified' ? '' : (a.summary || '').slice(0, 160),
+      auditedAt: a.status === 'unverified' ? '' : a.auditedAt || '',
+    }));
+  };
+
   for (const [id, skillMeta] of Object.entries<any>(manifestData.skills)) {
     const parts = id.split('/');
     const owner = parts[0] || '';
     const repo = parts[1] || '';
     const slug = skillMeta.slug || parts[2] || id;
+    const audits =
+      Array.isArray(skillMeta.audits) && skillMeta.audits.length > 0 ? skillMeta.audits : undefined;
     const updateItem: Partial<SkillItem> = {
       id,
       slug,
@@ -313,7 +328,7 @@ export async function syncMarketplaceTelemetry(
       isOfficial: skillMeta.isOfficial,
       isVerifiedMaker: skillMeta.isVerifiedMaker,
       auditStatus: skillMeta.auditStatus,
-      audits: Array.isArray(skillMeta.audits) ? skillMeta.audits : undefined,
+      audits,
     };
     allUpdates.push(updateItem);
     telemetryEntries[id] = {
@@ -328,14 +343,18 @@ export async function syncMarketplaceTelemetry(
       isOfficial: skillMeta.isOfficial,
       isVerifiedMaker: skillMeta.isVerifiedMaker,
       auditStatus: skillMeta.auditStatus,
-      audits: Array.isArray(skillMeta.audits) ? skillMeta.audits : undefined,
+      audits: compactAuditsForCache(audits),
     };
   }
 
-  // Save to persistent telemetry storage
-  localStorage.setItem(STORAGE_KEY_TELEMETRY, JSON.stringify(telemetryEntries));
+  // Save to persistent telemetry storage (guard against Chromium/WebView2 quota errors)
   const now = Date.now();
-  localStorage.setItem('antigravity_last_telemetry_sync', String(now));
+  try {
+    localStorage.setItem(STORAGE_KEY_TELEMETRY, JSON.stringify(telemetryEntries));
+    localStorage.setItem('antigravity_last_telemetry_sync', String(now));
+  } catch (err) {
+    console.warn('[ecosystemService] Failed to persist telemetry cache (quota exceeded?):', err);
+  }
 
   // Stream in progressive chunks of 20 items for fluid UX
   const chunkSize = 20;

@@ -28,6 +28,7 @@ import {
   Flame,
   Star,
   ShieldCheck,
+  ShieldAlert,
   Calendar,
   GitBranch,
   BadgeCheck,
@@ -246,7 +247,9 @@ export const SkillsTab: React.FC = () => {
     const matchesAuditFilter = (filterKey: string): boolean => {
       const audits = item.audits || [];
       if (filterKey === 'passed_only') {
-        return audits.length > 0 && audits.every((a) => a.status === 'pass');
+        return ['gen', 'socket', 'snyk'].every((key) =>
+          audits.some((a) => a.provider.toLowerCase().includes(key) && a.status === 'pass')
+        );
       }
       if (filterKey === 'gen_trust_hub_pass') {
         return audits.some((a) => a.provider.toLowerCase().includes('gen') && a.status === 'pass');
@@ -1196,7 +1199,22 @@ export const SkillsTab: React.FC = () => {
                   return (
                     <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-1.5 text-xs font-mono font-semibold uppercase text-slate-700 dark:text-slate-300 mb-2.5">
-                        <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                        {(() => {
+                          const aggregateStatus = inspectingSkill.auditStatus || 'unverified';
+                          const iconClass =
+                            aggregateStatus === 'pass'
+                              ? 'text-emerald-500'
+                              : aggregateStatus === 'warn'
+                                ? 'text-amber-500'
+                                : aggregateStatus === 'fail'
+                                  ? 'text-rose-500'
+                                  : 'text-slate-400';
+                          return aggregateStatus === 'fail' ? (
+                            <ShieldAlert className={`w-4 h-4 ${iconClass}`} />
+                          ) : (
+                            <ShieldCheck className={`w-4 h-4 ${iconClass}`} />
+                          );
+                        })()}
                         <span>{t('ecosystem.security_audits', 'Security Audits')}</span>
                       </div>
 

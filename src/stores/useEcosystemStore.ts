@@ -150,7 +150,8 @@ export const useEcosystemStore = create<EcosystemState>((set) => ({
               isOfficial: update.isOfficial ?? s.isOfficial,
               isVerifiedMaker: update.isVerifiedMaker ?? s.isVerifiedMaker,
               auditStatus: update.auditStatus ?? s.auditStatus,
-              audits: update.audits ?? s.audits,
+              audits:
+                Array.isArray(update.audits) && update.audits.length > 0 ? update.audits : s.audits,
             };
           });
 
