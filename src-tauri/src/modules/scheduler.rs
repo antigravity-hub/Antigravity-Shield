@@ -37,6 +37,85 @@ fn save_warmup_history(history: &HashMap<String, i64>) {
     }
 }
 
+/// Per-account adaptive polling state so IDE, Platform, and CLI are tracked independently.
+#[derive(Debug, Default)]
+struct ActivePollState {
+    last_refresh: i64,
+    last_observed_pct: Option<i32>,
+    last_observed_time: i64,
+    stagnant_checks: u32,
+    estimated_runway_mins: Option<f64>,
+}
+
+/// Computes polling interval (seconds) from remaining quota, measured burn runway, and live log activity.
+/// Below 30%, avoids fixed spam polling: scales dynamically to ~20% of remaining runway when velocity is known,
+/// and backs off calmly when no active token burn is detected in logs.
+fn compute_adaptive_poll_interval(
+    min_pct: i32,
+    estimated_runway_mins: Option<f64>,
+    active_chats_count: usize,
+    is_heavy_burst: bool,
+    has_live_tokens: bool,
+    now: i64,
+) -> i64 {
+    if min_pct <= 0 {
+        return 15 + (now.rem_euclid(6));
+    }
+
+    if min_pct <= 5 {
+        return if is_heavy_burst {
+            20 + (now.rem_euclid(6))
+        } else if has_live_tokens {
+            30 + (now.rem_euclid(6))
+        } else {
+            60 + (now.rem_euclid(15))
+        };
+    }
+
+    let concurrency_factor = (active_chats_count as f64).max(1.0);
+
+    if let Some(runway) = estimated_runway_mins {
+        let effective_runway = runway / concurrency_factor;
+
+        if min_pct <= 30 {
+            let scaled = (effective_runway * 60.0 * 0.20).round() as i64;
+            let base = if has_live_tokens {
+                scaled.clamp(25, 240)
+            } else {
+                scaled.clamp(150, 300)
+            };
+            return base + (now.rem_euclid(12));
+        }
+
+        return if effective_runway < 8.0 || is_heavy_burst {
+            120 + (now.rem_euclid(30))
+        } else if effective_runway < 18.0 {
+            180 + (now.rem_euclid(40))
+        } else if effective_runway > 30.0 && !has_live_tokens {
+            300 + (now.rem_euclid(60))
+        } else {
+            210 + (now.rem_euclid(45))
+        };
+    }
+
+    // No measured burn velocity yet: probe proportionally without spamming.
+    if min_pct <= 30 {
+        if is_heavy_burst {
+            60 + (now.rem_euclid(15))
+        } else if has_live_tokens {
+            90 + (now.rem_euclid(20))
+        } else {
+            180 + (now.rem_euclid(30))
+        }
+    } else if is_heavy_burst {
+        150 + (now.rem_euclid(30))
+    } else if has_live_tokens {
+        240 + (now.rem_euclid(45))
+    } else {
+        360 + (now.rem_euclid(60))
+    }
+}
+
 pub fn record_warmup_history(key: &str, timestamp: i64) {
     let history_snapshot = {
         let mut history = WARMUP_HISTORY.lock().unwrap();
@@ -187,13 +266,8 @@ pub fn start_scheduler(
         time::sleep(Duration::from_secs(10)).await;
 
         let mut last_quota_refresh = 0i64;
-        let mut last_active_fast_refresh = 0i64;
         let mut last_db_sync = 0i64;
-        let mut last_observed_pct: Option<i32> = None;
-        let mut last_observed_time: i64 = 0;
-        let mut last_observed_acc_id: Option<String> = None;
-        let mut stagnant_checks: u32 = 0;
-        let mut estimated_runway_mins: Option<f64> = None;
+        let mut poll_states: HashMap<String, ActivePollState> = HashMap::new();
         let mut last_auto_switch_time: i64 = 0;
 
         loop {
@@ -206,138 +280,100 @@ pub fn start_scheduler(
 
             let now = chrono::Utc::now().timestamp();
 
-            // A1. Velocity & Runway-Aware Adaptive Polling (Targeted active IDE account)
-            // Polling interval is calculated as a function of Projected Runway (Time-To-Depletion TTD),
-            // NOT merely a blind static percentage.
-            // Example: If 4% was burned over 10m (0.4%/m) and 16% remains, runway is ~40 minutes -> No urgent polling!
-            // Rapid polling (35-45s) is strictly reserved for when runway drops below ~5 minutes.
+            // A1. Velocity & Runway-Aware Adaptive Polling across ALL active targets (IDE + Platform + CLI)
+            // Polling interval is computed dynamically from measured past burn rate (runway) and live log telemetry,
+            // avoiding fixed spam polling even below 30%.
             if cfg.auto_refresh {
-                let mut active_target_account_id = None;
-                let mut monitored_target = None;
-                // 1. Prioritize live heartbeat from connected IDE
+                let mut monitored_targets: Vec<(String, &'static str)> = Vec::new();
+                let mut push_unique = |id: String, target: &'static str| {
+                    if !monitored_targets.iter().any(|(existing, _)| existing == &id) {
+                        monitored_targets.push((id, target));
+                    }
+                };
+
+                // 1. Live heartbeat from connected IDE
                 if let Some(live_email) = crate::modules::ide_scanner::get_active_ide_email() {
                     if let Ok(Some(live_acc)) = crate::modules::account::find_account_by_email(&live_email) {
-                        active_target_account_id = Some(live_acc.id);
-                        monitored_target = Some("ide");
+                        push_unique(live_acc.id, "ide");
                     }
                 }
-                // 2. Fall back to active target accounts (prioritize IDE over Platform)
-                if active_target_account_id.is_none() {
-                    if let Ok(targets) = crate::modules::account::get_active_target_accounts() {
-                        if let Some(id) = targets.ide {
-                            active_target_account_id = Some(id);
-                            monitored_target = Some("ide");
-                        } else if let Some(id) = targets.platform {
-                            active_target_account_id = Some(id);
-                            monitored_target = Some("platform");
-                        } else if let Some(id) = targets.agy {
-                            active_target_account_id = Some(id);
-                            monitored_target = Some("agy");
-                        }
+                // 2. Include ALL active targets simultaneously (IDE + Platform + CLI/agy)
+                if let Ok(targets) = crate::modules::account::get_active_target_accounts() {
+                    if let Some(id) = targets.ide {
+                        push_unique(id, "ide");
+                    }
+                    if let Some(id) = targets.platform {
+                        push_unique(id, "platform");
+                    }
+                    if let Some(id) = targets.agy {
+                        push_unique(id, "agy");
                     }
                 }
-                // 3. Fall back to current account (default safely to active IDE or ide)
-                if active_target_account_id.is_none() {
-                    active_target_account_id = crate::modules::account::get_current_account_id().ok().flatten();
-                    monitored_target = if crate::modules::process::is_antigravity_running(Some("ide")) {
-                        Some("ide")
-                    } else if crate::modules::process::is_antigravity_running(Some("platform")) {
-                        Some("platform")
-                    } else {
-                        Some("ide")
-                    };
+                // 3. Fall back to current account only when no target slot is populated
+                drop(push_unique);
+                if monitored_targets.is_empty() {
+                    if let Ok(Some(curr_id)) = crate::modules::account::get_current_account_id() {
+                        let fallback_target = if crate::modules::process::is_antigravity_running(Some("ide")) {
+                            "ide"
+                        } else if crate::modules::process::is_antigravity_running(Some("platform")) {
+                            "platform"
+                        } else {
+                            "ide"
+                        };
+                        monitored_targets.push((curr_id, fallback_target));
+                    }
                 }
 
-                if let Some(ref acc_id) = active_target_account_id {
-                    if let Ok(acc) = crate::modules::account::load_account(acc_id) {
+                // Prune stale poll state entries for accounts no longer active
+                poll_states.retain(|id, _| monitored_targets.iter().any(|(mid, _)| mid == id));
+
+                // Snapshot live log telemetry once per scheduler tick
+                let live_act = crate::modules::brain_scanner::get_live_activity_snapshot();
+                let is_heavy_burst = live_act.active_chats_count >= 2 || live_act.tokens_burned_last_60s >= 10_000;
+                let has_live_tokens = (now - live_act.last_activity_timestamp) <= 90;
+
+                for (acc_id, monitored_target) in monitored_targets {
+                    if let Ok(acc) = crate::modules::account::load_account(&acc_id) {
                         if !acc.disabled && !acc.proxy_disabled && !acc.validation_blocked {
                             if let Some(ref q) = acc.quota {
                                 if !q.is_forbidden {
                                     let min_pct = q.get_min_remaining_percentage();
-
-                                    // Live token consumption & multi-chat concurrency telemetry from LiveBrainWatcher
-                                    let live_act = crate::modules::brain_scanner::get_live_activity_snapshot();
-                                    let is_heavy_burst = live_act.active_chats_count >= 2 || live_act.tokens_burned_last_60s >= 10_000;
-                                    let has_live_tokens = (now - live_act.last_activity_timestamp) <= 90;
+                                    let state = poll_states.entry(acc.id.clone()).or_insert_with(|| ActivePollState {
+                                        last_refresh: 0,
+                                        last_observed_pct: Some(min_pct),
+                                        last_observed_time: now,
+                                        stagnant_checks: 0,
+                                        estimated_runway_mins: None,
+                                    });
 
                                     if has_live_tokens {
-                                        // Zero-out stagnation penalties as long as tokens are being consumed by IDE / AI
-                                        stagnant_checks = 0;
+                                        state.stagnant_checks = 0;
                                     }
 
-                                    // Reset stagnation & runway tracking if active account switched
-                                    if last_observed_acc_id.as_deref() != Some(&acc.id) {
-                                        last_observed_acc_id = Some(acc.id.clone());
-                                        last_observed_pct = Some(min_pct);
-                                        last_observed_time = now;
-                                        stagnant_checks = 0;
-                                        estimated_runway_mins = None;
-                                    }
-
-                                    // Calculate target interval based on Estimated Runway & Live Concurrency Telemetry
-                                    let base_interval = if min_pct <= 0 {
-                                        // Depleted account: fast poll (15-20s) to maintain rotation pressure until switched
-                                        15 + (now % 6)
-                                    } else if min_pct <= 5 {
-                                        // Critical Danger Zone: Sub-5% remaining
-                                        if is_heavy_burst {
-                                            20 + (now % 6) // ~20-25s rapid check
-                                        } else {
-                                            30 + (now % 6) // ~30-35s check
-                                        }
-                                    } else if min_pct <= 25 {
-                                        // High-Alert Zone: Floor set to 25%
-                                        if is_heavy_burst {
-                                            // Multi-chat or high token velocity detected from logs
-                                            25 + (now % 8) // ~25-32s check
-                                        } else if has_live_tokens {
-                                            // Single active session burning tokens
-                                            40 + (now % 10) // ~40-49s check
-                                        } else {
-                                            // No tokens detected in last 90s, check comfortably but safely
-                                            55 + (now % 15) // ~55-69s check
-                                        }
-                                    } else if let Some(runway) = estimated_runway_mins {
-                                        // Scale runway with active chat concurrency multiplier
-                                        let concurrency_factor = (live_act.active_chats_count as f64).max(1.0);
-                                        let effective_runway = runway / concurrency_factor;
-
-                                        if effective_runway < 8.0 || is_heavy_burst {
-                                            120 + (now % 30) // High burn: safe 2-2.5m window
-                                        } else if effective_runway < 18.0 {
-                                            180 + (now % 40) // Moderate burn: safe 3-3.5m window
-                                        } else if effective_runway > 30.0 && !has_live_tokens {
-                                            300 + (now % 60) // Safe fleet cycle (~5-6m)
-                                        } else {
-                                            210 + (now % 45) // Active steady burn (~3.5-4m)
-                                        }
-                                    } else {
-                                        // Quota > 25% without established velocity:
-                                        // NEVER poll excessively! Human-paced intervals prevent automated abuse flags.
-                                        if is_heavy_burst {
-                                            150 + (now % 30) // Burst active (~2.5-3m)
-                                        } else if has_live_tokens {
-                                            240 + (now % 45) // Active IDE coding session (~4-5m)
-                                        } else {
-                                            360 + (now % 60) // Idle baseline heartbeat (~6-7m)
-                                        }
-                                    };
+                                    let base_interval = compute_adaptive_poll_interval(
+                                        min_pct,
+                                        state.estimated_runway_mins,
+                                        live_act.active_chats_count,
+                                        is_heavy_burst,
+                                        has_live_tokens,
+                                        now,
+                                    );
 
                                     if base_interval > 0 {
                                         // Stagnation backoff guard: Only back off if no tokens are being burned at all
                                         let effective_interval = if has_live_tokens {
                                             base_interval
                                         } else {
-                                            match stagnant_checks {
+                                            match state.stagnant_checks {
                                                 0 => base_interval,
                                                 1 => base_interval.max(90) + (now % 15),
                                                 2 => base_interval.max(150) + (now % 20),
-                                                _ => base_interval.max(210) + (now % 30), // Max ~4m idle floor, NEVER 0!
+                                                _ => base_interval.max(210) + (now % 30),
                                             }
                                         };
 
-                                        if effective_interval > 0 && now - last_active_fast_refresh >= effective_interval {
-                                            let runway_str = estimated_runway_mins
+                                        if effective_interval > 0 && now - state.last_refresh >= effective_interval {
+                                            let runway_str = state.estimated_runway_mins
                                                 .map(|r| format!("{:.1}m runway", r))
                                                 .unwrap_or_else(|| "calculating".to_string());
 
@@ -350,10 +386,10 @@ pub fn start_scheduler(
                                             };
 
                                             logger::log_info(&format!(
-                                                "[Scheduler] Concurrency-Aware Polling active for {} (Remaining: {}%, Est: {}, Mode: {}, Interval: {}s). Performing refresh...",
-                                                acc.email, min_pct, runway_str, mode_str, effective_interval
+                                                "[Scheduler] Concurrency-Aware Polling [{}] active for {} (Remaining: {}%, Est: {}, Mode: {}, Interval: {}s). Performing refresh...",
+                                                monitored_target, acc.email, min_pct, runway_str, mode_str, effective_interval
                                             ));
-                                            last_active_fast_refresh = now;
+                                            state.last_refresh = now;
                                             let mut acc_to_refresh = acc;
                                             let _ = crate::commands::internal_refresh_account_quota(
                                                 app_handle_for_daemon.as_ref(),
@@ -361,47 +397,47 @@ pub fn start_scheduler(
                                             )
                                             .await;
 
-                                            // Re-evaluate quota & update consumption velocity
+                                            // Re-evaluate quota & update per-account consumption velocity
                                             if let Ok(refreshed_acc) = crate::modules::account::load_account(&acc_to_refresh.id) {
                                                 if let Some(ref new_q) = refreshed_acc.quota {
                                                     let new_min = new_q.get_min_remaining_percentage();
-                                                    if let Some(prev) = last_observed_pct {
-                                                        let elapsed_secs = (now - last_observed_time).max(1);
+                                                    if let Some(prev) = state.last_observed_pct {
+                                                        let elapsed_secs = (now - state.last_observed_time).max(1);
                                                         if new_min < prev && elapsed_secs >= 20 {
                                                             let delta_pct = (prev - new_min) as f64;
                                                             let burn_per_min = delta_pct / (elapsed_secs as f64 / 60.0);
                                                             if burn_per_min > 0.001 {
                                                                 let runway = (new_min as f64) / burn_per_min;
-                                                                estimated_runway_mins = Some(runway);
+                                                                state.estimated_runway_mins = Some(runway);
                                                                 logger::log_info(&format!(
-                                                                    "[Scheduler] Velocity for {}: {:.2}%/min ({:.1}% burned in {}s). Estimated runway: {:.1} minutes.",
-                                                                    acc_to_refresh.email, burn_per_min, delta_pct, elapsed_secs, runway
+                                                                    "[Scheduler] Velocity [{}] for {}: {:.2}%/min ({:.1}% burned in {}s). Estimated runway: {:.1} minutes.",
+                                                                    monitored_target, acc_to_refresh.email, burn_per_min, delta_pct, elapsed_secs, runway
                                                                 ));
                                                             }
-                                                            stagnant_checks = 0;
-                                                            last_observed_time = now;
+                                                            state.stagnant_checks = 0;
+                                                            state.last_observed_time = now;
                                                         } else if new_min == prev {
                                                             if !has_live_tokens {
-                                                                stagnant_checks = stagnant_checks.saturating_add(1);
-                                                                if let Some(r) = estimated_runway_mins.as_mut() {
+                                                                state.stagnant_checks = state.stagnant_checks.saturating_add(1);
+                                                                if let Some(r) = state.estimated_runway_mins.as_mut() {
                                                                     *r += (elapsed_secs as f64 / 60.0) * 1.5;
                                                                 }
                                                             } else {
-                                                                stagnant_checks = 0;
+                                                                state.stagnant_checks = 0;
                                                             }
                                                         } else {
                                                             // Quota increased (window reset)
-                                                            stagnant_checks = 0;
-                                                            estimated_runway_mins = None;
-                                                            last_observed_time = now;
+                                                            state.stagnant_checks = 0;
+                                                            state.estimated_runway_mins = None;
+                                                            state.last_observed_time = now;
                                                         }
                                                     }
-                                                    last_observed_pct = Some(new_min);
+                                                    state.last_observed_pct = Some(new_min);
 
                                                     // [PREEMPTIVE AUTO-SWITCH] Graceful handover based on Runway (Time-To-Depletion), Weekly Exhaustion & Safety Floor
                                                     if cfg.auto_switch_on_quota {
                                                         let switch_threshold = cfg.auto_switch_threshold_percentage.max(5) as i32;
-                                                        let is_critical_runway = estimated_runway_mins.map_or(false, |r| r <= 2.5 && r > 0.0);
+                                                        let is_critical_runway = state.estimated_runway_mins.map_or(false, |r| r <= 2.5 && r > 0.0);
                                                         let is_weekly_exhausted = refreshed_acc.quota.as_ref().map_or(false, |q| q.has_weekly_limit_hit() || q.is_gemini_exhausted());
                                                         let is_hard_floor = new_min <= 5 || is_weekly_exhausted;
                                                         let is_burst_danger = new_min <= 10 && is_heavy_burst;
@@ -411,8 +447,8 @@ pub fn start_scheduler(
                                                                 if let Ok(all_accs) = crate::modules::account::list_accounts() {
                                                                     let active_targets = crate::modules::account::get_active_target_accounts().ok();
                                                                     let other_active_id = match monitored_target {
-                                                                        Some("ide") => active_targets.as_ref().and_then(|t| t.platform.clone()),
-                                                                        Some("platform") => active_targets.as_ref().and_then(|t| t.ide.clone()),
+                                                                        "ide" => active_targets.as_ref().and_then(|t| t.platform.clone()),
+                                                                        "platform" => active_targets.as_ref().and_then(|t| t.ide.clone()),
                                                                         _ => None,
                                                                     };
 
@@ -453,8 +489,8 @@ pub fn start_scheduler(
                                                                         let cand_pct = best_cand.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
                                                                         if cand_pct > new_min && cand_pct > 15 {
                                                                             logger::log_info(&format!(
-                                                                                "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED: {} at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
-                                                                                refreshed_acc.email, new_min, estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
+                                                                                "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED [{}]: {} at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
+                                                                                monitored_target, refreshed_acc.email, new_min, state.estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
                                                                             ));
                                                                             last_auto_switch_time = now;
 
@@ -464,16 +500,7 @@ pub fn start_scheduler(
                                                                             };
                                                                             let service = crate::modules::account_service::AccountService::new(sys_manager);
 
-                                                                            let target_env = monitored_target.or_else(|| {
-                                                                                if refreshed_acc.active_targets.contains(&"ide".to_string()) {
-                                                                                    Some("ide")
-                                                                                } else if refreshed_acc.active_targets.contains(&"platform".to_string()) {
-                                                                                    Some("platform")
-                                                                                } else {
-                                                                                    Some("ide")
-                                                                                }
-                                                                            });
-                                                                            if let Err(e) = service.switch_account(&best_cand.id, target_env).await {
+                                                                            if let Err(e) = service.switch_account(&best_cand.id, Some(monitored_target)).await {
                                                                                 logger::log_error(&format!("[Scheduler] Preemptive auto-switch execution failed: {}", e));
                                                                             } else {
                                                                                 if let Some(ref app) = app_handle_for_daemon {
@@ -495,11 +522,11 @@ pub fn start_scheduler(
                                                                                         "to_id": best_cand.id,
                                                                                         "to_email": best_cand.email,
                                                                                         "to_pct": cand_pct,
-                                                                                        "runway_mins": estimated_runway_mins.unwrap_or(0.0),
+                                                                                        "runway_mins": state.estimated_runway_mins.unwrap_or(0.0),
                                                                                         "reason": if is_weekly_exhausted {
                                                                                             "Google Gemini weekly limit reached (0% remaining)".to_string()
                                                                                         } else if is_critical_runway {
-                                                                                            format!("Estimated runway exhausted ({:.1} min remaining)", estimated_runway_mins.unwrap_or(0.0))
+                                                                                            format!("Estimated runway exhausted ({:.1} min remaining)", state.estimated_runway_mins.unwrap_or(0.0))
                                                                                         } else if is_burst_danger {
                                                                                             "High-concurrency token burst nearing exhaustion (<10%)".to_string()
                                                                                         } else {
@@ -1131,7 +1158,10 @@ pub async fn trigger_warmup_for_account(account: &Account) {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_shared_keepalive_account_id, should_skip_cli_keyring_sync};
+    use super::{
+        compute_adaptive_poll_interval, resolve_shared_keepalive_account_id,
+        should_skip_cli_keyring_sync,
+    };
 
     #[test]
     fn skips_cli_sync_when_platform_bound_to_different_account() {
@@ -1178,5 +1208,37 @@ mod tests {
     fn returns_none_when_neither_cli_nor_platform_is_set() {
         assert_eq!(resolve_shared_keepalive_account_id(None, None), None);
         assert_eq!(resolve_shared_keepalive_account_id(Some(""), Some("")), None);
+    }
+
+    #[test]
+    fn adaptive_poll_below_30_scales_by_runway_not_fixed_spam() {
+        // Slow burn: 40m runway at 28% with active tokens -> should stay calm (around 240s, NOT 30s!)
+        let slow = compute_adaptive_poll_interval(28, Some(40.0), 1, false, true, 0);
+        assert!(slow >= 240, "expected slow burn >= 240s, got {slow}");
+
+        // Medium burn: 10m runway at 28% -> ~20% of 600s = 120s
+        let medium = compute_adaptive_poll_interval(28, Some(10.0), 1, false, true, 0);
+        assert!(medium >= 120 && medium <= 135, "expected ~120s, got {medium}");
+
+        // Fast burn: 2m runway at 28% with 1 chat -> ~20% of 120s = 24s -> clamped to 25s
+        let fast = compute_adaptive_poll_interval(28, Some(2.0), 1, true, true, 0);
+        assert!(fast >= 25 && fast <= 40, "expected tight interval ~25s, got {fast}");
+    }
+
+    #[test]
+    fn adaptive_poll_below_30_backs_off_when_idle() {
+        // Idle with no velocity yet -> 180s+
+        let idle_unknown = compute_adaptive_poll_interval(25, None, 0, false, false, 0);
+        assert!(idle_unknown >= 180, "expected idle >= 180s, got {idle_unknown}");
+
+        // Idle even with short previous runway -> floor is 150s (no spamming!)
+        let idle_known = compute_adaptive_poll_interval(25, Some(3.0), 0, false, false, 0);
+        assert!(idle_known >= 150, "expected idle known >= 150s, got {idle_known}");
+    }
+
+    #[test]
+    fn adaptive_poll_above_30_stays_relaxed() {
+        let normal = compute_adaptive_poll_interval(65, None, 1, false, true, 0);
+        assert!(normal >= 240, "expected relaxed >= 240s, got {normal}");
     }
 }
