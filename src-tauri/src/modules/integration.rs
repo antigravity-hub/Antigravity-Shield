@@ -243,7 +243,8 @@ impl SystemIntegration for DesktopIntegration {
             // E.1 Refresh IDE's isolated agy.exe language server daemons (~/.gemini/antigravity_ide/daemon)
             refresh_ide_daemons_for_target(Some("ide"));
 
-            // If Antigravity IDE is not currently running, launch it
+            // If Antigravity IDE is not currently running, launch it; otherwise trigger a soft window reload
+            // via Toolkit extension AFTER DB/keyring writes complete so the renderer picks up the new token.
             let was_ide_running = process::is_antigravity_running(Some("ide"));
             if !was_ide_running {
                 crate::modules::logger::log_info("[Desktop] Antigravity IDE is not running. Launching IDE...");
@@ -253,6 +254,18 @@ impl SystemIntegration for DesktopIntegration {
                         e
                     ));
                 }
+            } else if crate::modules::ide_scanner::is_toolkit_connected() {
+                crate::modules::ide_scanner::push_command(crate::modules::ide_scanner::ToolkitCommand {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    action: "reload_window".to_string(),
+                    account_id: account.id.clone(),
+                    email: account.email.clone(),
+                    timestamp: chrono::Utc::now().timestamp(),
+                });
+                crate::modules::logger::log_info(&format!(
+                    "[Desktop] Dispatched reload_window command to IDE Toolkit extension for {}",
+                    account.email
+                ));
             }
 
             // F. Touch heartbeat so IDE scanner immediately reports new active email

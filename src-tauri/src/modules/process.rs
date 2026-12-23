@@ -1333,8 +1333,14 @@ fn get_process_info(target_ide: Option<&str>) -> (Option<std::path::PathBuf>, Op
             let path = Some(exe.to_path_buf());
             let args = Some(args);
 
+            // Exclude isolated IDE slot instances (e.g. --user-data-dir=.../ide_slots/slot_1)
+            // so main IDE resolution always targets the primary IDE profile
+            let is_isolated_slot = args_str.contains("ide_slots");
+
             // Is the process a match for target_ide?
-            let is_ide_match = if target_ide == Some("ide") {
+            let is_ide_match = if is_isolated_slot {
+                false
+            } else if target_ide == Some("ide") {
                 exe_path.contains("antigravity ide")
                     || exe_path.contains("antigravity-ide")
                     || name.contains("antigravity ide")
