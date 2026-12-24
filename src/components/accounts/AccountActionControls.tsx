@@ -98,7 +98,13 @@ export function AccountActionControls({
     const isIdeActive = isTargetActiveForAccount(account.id, 'ide');
     const isCliActive = isTargetActiveForAccount(account.id, 'agy');
     const isAnyActive = isPlatformActive || isIdeActive || isCliActive || isCurrent || hasOwnedIsolatedSlot;
-    const isSwitchDisabled = isSwitching || isDisabled || isExhausted || Boolean(account.validation_blocked);
+    const baseSwitchDisabled = isDisabled || isExhausted || Boolean(account.validation_blocked);
+    const isPlatformBusy = isSwitching && (switchingTarget === 'platform' || !switchingTarget);
+    const isIdeBusy = isSwitching && switchingTarget === 'ide';
+    const isCliBusy = isSwitching && switchingTarget === 'agy';
+    const isPlatformDisabled = baseSwitchDisabled || isPlatformBusy;
+    const isIdeDisabled = baseSwitchDisabled || isIdeBusy;
+    const isCliDisabled = (baseSwitchDisabled || isCliBusy) && !isCliActive;
 
     const getSwitchTooltip = (target: 'platform' | 'ide' | 'agy', isActive: boolean) => {
         if (account.validation_blocked) {
@@ -216,20 +222,20 @@ export function AccountActionControls({
                     type="button"
                     className={cn(
                         "p-1 shrink-0 rounded-lg transition-all relative group/btn",
-                        isSwitchDisabled
+                        isPlatformDisabled
                             ? "opacity-50 cursor-not-allowed"
                             : isPlatformActive
                                 ? "border font-bold"
                                 : "hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400"
                     )}
-                    style={isPlatformActive && !isSwitchDisabled ? {
+                    style={isPlatformActive && !isPlatformDisabled ? {
                         backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
                         borderColor: 'var(--color-badge-border)',
                         boxShadow: '0 0 10px var(--color-accent-glow)',
                         color: 'var(--color-accent)',
                     } : undefined}
                     onClick={() => onSwitch('platform')}
-                    disabled={isSwitchDisabled}
+                    disabled={isPlatformDisabled}
                     title={getSwitchTooltip('platform', isPlatformActive)}
                 >
                     {isPlatformActive && (
@@ -238,7 +244,7 @@ export function AccountActionControls({
                             <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                         </span>
                     )}
-                    {isSwitching && (switchingTarget === 'platform' || !switchingTarget) ? (
+                    {isPlatformBusy ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />
                     ) : (
                         <AntigravityPlatformIcon className="w-3.5 h-3.5 group-hover/btn:scale-110 transition-transform" />
@@ -252,20 +258,20 @@ export function AccountActionControls({
                         type="button"
                         className={cn(
                             "p-1 shrink-0 rounded-lg transition-all relative group/btn",
-                            isSwitchDisabled
+                            isIdeDisabled
                                 ? "opacity-50 cursor-not-allowed"
                                 : isIdeActive
                                     ? "border font-bold"
                                     : "hover:bg-white dark:hover:bg-slate-700 hover:shadow-sm text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400"
                         )}
-                        style={isIdeActive && !isSwitchDisabled ? {
+                        style={isIdeActive && !isIdeDisabled ? {
                             backgroundColor: 'rgba(var(--color-accent-rgb), 0.18)',
                             borderColor: 'var(--color-badge-border)',
                             boxShadow: '0 0 10px var(--color-accent-glow)',
                             color: 'var(--color-accent)',
                         } : undefined}
                         onClick={() => onSwitch('ide')}
-                        disabled={isSwitchDisabled}
+                        disabled={isIdeDisabled}
                         title={getSwitchTooltip('ide', isIdeActive)}
                     >
                         {isIdeActive && (
@@ -274,7 +280,7 @@ export function AccountActionControls({
                                 <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                             </span>
                         )}
-                        {isSwitching && switchingTarget === 'ide' ? (
+                        {isIdeBusy ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500" />
                         ) : (
                             <AntigravityIdeIcon className="w-3.5 h-3.5 group-hover/btn:scale-110 transition-transform" />
@@ -284,7 +290,7 @@ export function AccountActionControls({
                     {/* Switch Target 3: Isolated IDE Slot (adjacent to IDE) */}
                     <IsolatedIdeButton
                         account={account}
-                        disabled={isSwitchDisabled}
+                        disabled={baseSwitchDisabled}
                         layout={layout}
                     />
                 </div>
@@ -294,7 +300,7 @@ export function AccountActionControls({
                     type="button"
                     className={cn(
                         "p-1 shrink-0 rounded-lg transition-all relative group/btn",
-                        isSwitchDisabled && !isCliActive
+                        isCliDisabled
                             ? "opacity-50 cursor-not-allowed"
                             : isCliActive
                                 ? "border font-bold"
@@ -318,7 +324,7 @@ export function AccountActionControls({
                         }
                         onSwitch('agy');
                     }}
-                    disabled={isSwitchDisabled && !isCliActive}
+                    disabled={isCliDisabled}
                     title={getSwitchTooltip('agy', isCliActive)}
                 >
                     {isCliActive && (
@@ -327,7 +333,7 @@ export function AccountActionControls({
                             <span className="relative inline-flex rounded-full h-2 w-2 ring-1 ring-white dark:ring-slate-900" style={{ backgroundColor: 'var(--color-accent)', boxShadow: '0 0 6px var(--color-accent)' }}></span>
                         </span>
                     )}
-                    {isSwitching && switchingTarget === 'agy' ? (
+                    {isCliBusy ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
                     ) : (
                         <AntigravityCliIcon className="w-3.5 h-3.5 group-hover/btn:scale-110 transition-transform" />
@@ -418,7 +424,7 @@ export function AccountActionControls({
                     <button
                         type="button"
                         className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors text-left"
-                        disabled={isSwitchDisabled}
+                        disabled={baseSwitchDisabled}
                         onClick={async () => {
                             setIsMenuOpen(false);
                             try {

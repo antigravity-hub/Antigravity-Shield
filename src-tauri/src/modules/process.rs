@@ -251,11 +251,26 @@ pub fn is_antigravity_running(target_ide: Option<&str>) -> bool {
             .unwrap_or("")
             .to_lowercase();
 
+        // Fast-filter unrelated OS processes before touching filesystem canonicalize()
+        // so hung/network/exiting handles from unrelated apps cannot stall the loop.
+        let might_be_self_or_target = name.contains("antigravity")
+            || exe_path.contains("antigravity")
+            || name.contains("shield")
+            || exe_path.contains("shield")
+            || ide_exe_paths.contains(&exe_path)
+            || manual_path.is_some()
+            || ide_manual_path.is_some();
+        if !might_be_self_or_target {
+            continue;
+        }
+
         // Exclude own path (handles case where manager is mistaken for Antigravity on Linux)
-        if let (Some(ref my_path), Some(p_exe)) = (&current_exe, process.exe()) {
-            if let Ok(p_path) = p_exe.canonicalize() {
-                if my_path == &p_path {
-                    continue;
+        if name.contains("shield") || exe_path.contains("shield") || name.contains("manager") {
+            if let (Some(ref my_path), Some(p_exe)) = (&current_exe, process.exe()) {
+                if let Ok(p_path) = p_exe.canonicalize() {
+                    if my_path == &p_path {
+                        continue;
+                    }
                 }
             }
         }
@@ -691,35 +706,72 @@ pub fn close_antigravity(timeout_secs: u64, target_ide: Option<&str>) -> Result<
                 thread::sleep(Duration::from_millis(400));
             }
 
-            // Phase 2: Force kill tree (taskkill /F /T) if graceful exit timed out
+            // Phase 2: Force kill tree (taskkill /F /T) with bounded timeout if graceful exit timed out
             if is_antigravity_running(target_ide) {
                 let remaining_pids = get_antigravity_pids(target_ide);
                 if !remaining_pids.is_empty() {
                     crate::modules::logger::log_warn(&format!(
-                        "[Windows] Graceful exit timed out, force killing {} remaining processes in batch (taskkill /F /T)...",
+                        "[Windows] Graceful exit timed out after {:?}, force killing {} remaining processes in batch (taskkill /F /T)...",
+                        start.elapsed(),
                         remaining_pids.len()
                     ));
                     
-                    // Batch PIDs in chunks of up to 16 to execute rapidly instead of sequential delays
+                    // Batch PIDs in chunks of up to 16 to execute rapidly with a 4s hard timeout
                     for chunk in remaining_pids.chunks(16) {
                         let mut kill_cmd = Command::new("taskkill");
                         kill_cmd.arg("/F").arg("/T");
                         for pid in chunk {
                             kill_cmd.arg("/PID").arg(pid.to_string());
                         }
-                        kill_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-                        if let Ok(out) = kill_cmd.output() {
-                            if !out.status.success() {
-                                let stderr = String::from_utf8_lossy(&out.stderr);
-                                if !stderr.trim().is_empty() {
-                                    crate::modules::logger::log_warn(&format!(
-                                        "[Windows] Batch taskkill reported: {}",
-                                        stderr.trim()
-                                    ));
-                                    if stderr.to_lowercase().contains("access is denied") {
-                                        win_access_denied = true;
+                        kill_cmd
+                            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::piped());
+                        match kill_cmd.spawn() {
+                            Ok(mut child) => {
+                                let kill_start = std::time::Instant::now();
+                                let kill_timeout = Duration::from_secs(4);
+                                loop {
+                                    match child.try_wait() {
+                                        Ok(Some(status)) => {
+                                            if !status.success() {
+                                                let mut stderr = String::new();
+                                                if let Some(mut err_pipe) = child.stderr.take() {
+                                                    use std::io::Read;
+                                                    let _ = err_pipe.read_to_string(&mut stderr);
+                                                }
+                                                if !stderr.trim().is_empty() {
+                                                    crate::modules::logger::log_warn(&format!(
+                                                        "[Windows] Batch taskkill reported: {}",
+                                                        stderr.trim()
+                                                    ));
+                                                    if stderr.to_lowercase().contains("access is denied") {
+                                                        win_access_denied = true;
+                                                    }
+                                                }
+                                            }
+                                            break;
+                                        }
+                                        Ok(None) => {
+                                            if kill_start.elapsed() >= kill_timeout {
+                                                crate::modules::logger::log_warn(
+                                                    "[Windows] Batch taskkill timed out after 4s; aborting taskkill and falling back to TerminateProcess.",
+                                                );
+                                                let _ = child.kill();
+                                                let _ = child.wait();
+                                                break;
+                                            }
+                                            thread::sleep(Duration::from_millis(100));
+                                        }
+                                        Err(_) => break,
                                     }
                                 }
+                            }
+                            Err(e) => {
+                                crate::modules::logger::log_warn(&format!(
+                                    "[Windows] Failed to spawn batch taskkill: {}",
+                                    e
+                                ));
                             }
                         }
                     }

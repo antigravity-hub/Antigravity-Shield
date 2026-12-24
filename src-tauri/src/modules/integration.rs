@@ -291,11 +291,15 @@ impl SystemIntegration for DesktopIntegration {
 
         // 1. Close running Platform process before mutating state.vscdb so Electron reloads the new account
         //    (close_antigravity(Some("platform")) strictly targets Platform PIDs and never touches IDE)
+        //    Run on blocking thread pool so it never stalls the async runtime or IPC commands.
         if was_running {
             crate::modules::logger::log_info(
                 "[Desktop] Antigravity Platform is currently running. Closing Platform before account injection...",
             );
-            if let Err(e) = process::close_antigravity(10, target_platform) {
+            let close_res = tokio::task::spawn_blocking(|| process::close_antigravity(10, Some("platform")))
+                .await
+                .map_err(|e| format!("Platform close task join error: {}", e))?;
+            if let Err(e) = close_res {
                 crate::modules::logger::log_warn(&format!(
                     "[Desktop] Platform graceful close warning: {}",
                     e
@@ -354,7 +358,7 @@ impl SystemIntegration for DesktopIntegration {
         let _ = db::update_app_storage_email(&account.email, target_platform);
 
         // 6. Refresh Platform's agy.exe language server daemons (~/.gemini/antigravity/daemon)
-        refresh_ide_daemons_for_target(target_platform);
+        let _ = tokio::task::spawn_blocking(|| refresh_ide_daemons_for_target(Some("platform"))).await;
 
         // 7. Launch or restart Platform so Electron loads the newly injected account
         if was_running {

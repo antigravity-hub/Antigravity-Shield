@@ -539,11 +539,13 @@ function Accounts() {
     null,
   );
   const [switchingTarget, setSwitchingTarget] = useState<string | null>(null);
+  const switchingTargetsRef = useRef<Set<string>>(new Set());
 
   const handleSwitch = async (accountId: string, targetIde?: string) => {
-    if (switchingAccountId) return;
-
     const target = targetIde || 'platform';
+    if (switchingTargetsRef.current.has(target)) return;
+
+    switchingTargetsRef.current.add(target);
     setSwitchingAccountId(accountId);
     setSwitchingTarget(target);
     console.log("[Accounts] handleSwitch called for:", accountId, "targetIde:", target);
@@ -559,8 +561,9 @@ function Accounts() {
     } finally {
       // Add a small delay for smoother UX
       setTimeout(() => {
-        setSwitchingAccountId(null);
-        setSwitchingTarget(null);
+        switchingTargetsRef.current.delete(target);
+        setSwitchingAccountId((prev) => (prev === accountId ? null : prev));
+        setSwitchingTarget((prev) => (prev === target ? null : prev));
       }, 500);
     }
   };
