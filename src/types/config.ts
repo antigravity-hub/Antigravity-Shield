@@ -157,6 +157,8 @@ export interface AppConfig {
     proxy: ProxyConfig;
     cloudflared: CloudflaredConfig;
     auto_switch_on_quota?: boolean;
+    auto_switch_ide?: boolean; // Enable auto-switch for IDE target (default true)
+    auto_switch_platform?: boolean; // Enable auto-switch for Platform target (default true)
     auto_patch_on_region_error?: boolean; // پچ خودکار هنگام کشف تحریم ریجن // quota耗尽时自动轮换account
     auto_switch_threshold_percentage?: number; // 自动轮换阈值百分比 (default 5%)
     overlay_notifications_enabled?: boolean; // enabled悬浮HUD倒计时通知

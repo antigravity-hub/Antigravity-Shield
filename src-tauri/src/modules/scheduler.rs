@@ -268,7 +268,7 @@ pub fn start_scheduler(
         let mut last_quota_refresh = 0i64;
         let mut last_db_sync = 0i64;
         let mut poll_states: HashMap<String, ActivePollState> = HashMap::new();
-        let mut last_auto_switch_time: i64 = 0;
+        let mut last_auto_switch_times: HashMap<&'static str, i64> = HashMap::new();
 
         loop {
             // Check every 15 seconds against configured intervals
@@ -434,16 +434,24 @@ pub fn start_scheduler(
                                                     }
                                                     state.last_observed_pct = Some(new_min);
 
-                                                    // [PREEMPTIVE AUTO-SWITCH] Graceful handover based on Runway (Time-To-Depletion), Weekly Exhaustion & Safety Floor
-                                                    if cfg.auto_switch_on_quota {
-                                                        let switch_threshold = cfg.auto_switch_threshold_percentage.max(5) as i32;
-                                                        let is_critical_runway = state.estimated_runway_mins.map_or(false, |r| r <= 2.5 && r > 0.0);
+                                                    // [PREEMPTIVE AUTO-SWITCH] Graceful handover based on Hard Floor (<=2%), Runway (Time-To-Depletion), Burst Danger & User Threshold
+                                                    let target_auto_switch_enabled = match monitored_target {
+                                                        "ide" => cfg.auto_switch_ide,
+                                                        "platform" => cfg.auto_switch_platform,
+                                                        _ => true,
+                                                    };
+                                                    if cfg.auto_switch_on_quota && target_auto_switch_enabled {
+                                                        let user_threshold = cfg.auto_switch_threshold_percentage.clamp(1, 90) as i32;
+                                                        let is_critical_runway = state.estimated_runway_mins.map_or(false, |r| r > 0.0 && r <= 2.5);
                                                         let is_weekly_exhausted = refreshed_acc.quota.as_ref().map_or(false, |q| q.has_weekly_limit_hit() || q.is_gemini_exhausted());
-                                                        let is_hard_floor = new_min <= 5 || is_weekly_exhausted;
+                                                        let is_hard_floor = new_min <= 2 || is_weekly_exhausted;
+                                                        let is_runway_danger = new_min <= user_threshold.max(5) && is_critical_runway;
                                                         let is_burst_danger = new_min <= 10 && is_heavy_burst;
+                                                        let is_threshold_hit = new_min <= user_threshold;
 
-                                                        if (new_min <= switch_threshold || is_weekly_exhausted) && (is_critical_runway || is_hard_floor || is_burst_danger) {
-                                                            if now - last_auto_switch_time >= 60 {
+                                                        if is_hard_floor || is_runway_danger || is_burst_danger || is_threshold_hit {
+                                                            let last_target_switch = last_auto_switch_times.get(monitored_target).copied().unwrap_or(0);
+                                                            if now - last_target_switch >= 60 {
                                                                 if let Ok(all_accs) = crate::modules::account::list_accounts() {
                                                                     let active_targets = crate::modules::account::get_active_target_accounts().ok();
                                                                     let other_active_id = match monitored_target {
@@ -492,7 +500,7 @@ pub fn start_scheduler(
                                                                                 "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED [{}]: {} at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
                                                                                 monitored_target, refreshed_acc.email, new_min, state.estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
                                                                             ));
-                                                                            last_auto_switch_time = now;
+                                                                            last_auto_switch_times.insert(monitored_target, now);
 
                                                                             let sys_manager = match app_handle_for_daemon.as_ref() {
                                                                                 Some(app) => crate::modules::integration::SystemManager::Desktop(app.clone()),
@@ -516,6 +524,7 @@ pub fn start_scheduler(
                                                                                 if let Some(ref app) = app_handle_for_daemon {
                                                                                     use tauri::Emitter;
                                                                                     let _ = app.emit("auto-switch-executed", serde_json::json!({
+                                                                                        "target": monitored_target,
                                                                                         "from_id": refreshed_acc.id,
                                                                                         "from_email": refreshed_acc.email,
                                                                                         "from_pct": new_min,

@@ -51,6 +51,8 @@ function Settings() {
         auto_sync: false,
         sync_interval: 5,
         auto_switch_on_quota: true,
+        auto_switch_ide: true,
+        auto_switch_platform: true,
         auto_switch_threshold_percentage: 5,
         proxy: {
             enabled: false,
@@ -1065,7 +1067,67 @@ function Settings() {
                                 </div>
 
                                 {(formData.auto_switch_on_quota ?? true) && (
-                                    <div className="pt-3 border-t border-gray-100 dark:border-base-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in slide-in-from-top-1 duration-200">
+                                    <div className="pt-3 border-t border-gray-100 dark:border-base-200 space-y-4 animate-in slide-in-from-top-1 duration-200">
+                                        {/* Per-Target Auto-Switch Toggles (IDE & Platform) */}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <label className="flex items-center justify-between gap-3 p-3 rounded-lg bg-gray-50 dark:bg-base-200/60 border border-gray-200 dark:border-base-300 cursor-pointer">
+                                                <div className="min-w-0">
+                                                    <div className="text-xs font-bold text-gray-800 dark:text-gray-100">
+                                                        {t('settings.account.auto_switch_ide', { defaultValue: 'IDE Auto-Switch' })}
+                                                    </div>
+                                                    <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                                                        {t('settings.account.auto_switch_ide_desc', { defaultValue: 'Auto-switch active IDE account when quota is low' })}
+                                                    </p>
+                                                </div>
+                                                <div className="relative inline-flex items-center shrink-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="sr-only peer"
+                                                        checked={formData.auto_switch_ide ?? true}
+                                                        onChange={async (e) => {
+                                                            const newConfig = { ...formData, auto_switch_ide: e.target.checked };
+                                                            setFormData(newConfig);
+                                                            try {
+                                                                await saveConfig(newConfig);
+                                                            } catch (error) {
+                                                                showToast(`${t('common.error')}: ${error}`, 'error');
+                                                            }
+                                                        }}
+                                                    />
+                                                    <div className="w-9 h-5 bg-gray-200 dark:bg-base-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[var(--color-primary-btn)] shadow-inner"></div>
+                                                </div>
+                                            </label>
+
+                                            <label className="flex items-center justify-between gap-3 p-3 rounded-lg bg-gray-50 dark:bg-base-200/60 border border-gray-200 dark:border-base-300 cursor-pointer">
+                                                <div className="min-w-0">
+                                                    <div className="text-xs font-bold text-gray-800 dark:text-gray-100">
+                                                        {t('settings.account.auto_switch_platform', { defaultValue: 'Platform Auto-Switch' })}
+                                                    </div>
+                                                    <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                                                        {t('settings.account.auto_switch_platform_desc', { defaultValue: 'Auto-switch active Platform account when quota is low' })}
+                                                    </p>
+                                                </div>
+                                                <div className="relative inline-flex items-center shrink-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="sr-only peer"
+                                                        checked={formData.auto_switch_platform ?? true}
+                                                        onChange={async (e) => {
+                                                            const newConfig = { ...formData, auto_switch_platform: e.target.checked };
+                                                            setFormData(newConfig);
+                                                            try {
+                                                                await saveConfig(newConfig);
+                                                            } catch (error) {
+                                                                showToast(`${t('common.error')}: ${error}`, 'error');
+                                                            }
+                                                        }}
+                                                    />
+                                                    <div className="w-9 h-5 bg-gray-200 dark:bg-base-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[var(--color-primary-btn)] shadow-inner"></div>
+                                                </div>
+                                            </label>
+                                        </div>
+
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-gray-100 dark:border-base-200/70">
                                         <div>
                                             <label className="text-xs font-semibold text-gray-700 dark:text-gray-200 block mb-1">
                                                 {t('settings.account.auto_switch_threshold', { defaultValue: 'Auto-Switch Threshold Percentage' })}
@@ -1077,7 +1139,7 @@ function Settings() {
                                         <div className="flex items-center gap-3">
                                             {/* Quick preset chips */}
                                             <div className="flex items-center gap-1.5 flex-wrap">
-                                                {[3, 5, 10, 15, 20].map((preset) => {
+                                                {[2, 3, 5, 10, 15, 20].map((preset) => {
                                                     const isSelected = (formData.auto_switch_threshold_percentage ?? 5) === preset;
                                                     return (
                                                         <button
@@ -1126,6 +1188,7 @@ function Settings() {
                                                 />
                                                 <span className="text-xs font-bold text-gray-400 dark:text-gray-500 ml-1">%</span>
                                             </div>
+                                        </div>
                                         </div>
                                     </div>
                                 )}

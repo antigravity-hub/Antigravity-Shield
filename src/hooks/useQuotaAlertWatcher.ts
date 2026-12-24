@@ -190,10 +190,25 @@ export function useQuotaAlertWatcher() {
                 continue;
             }
 
+            const isIdeTarget = activeTargetAccounts?.ide === targetId;
+            const isPlatformTarget = activeTargetAccounts?.platform === targetId;
+            const isAgyTarget = activeTargetAccounts?.agy === targetId;
+
+            const ideSwitchOn = config?.auto_switch_ide !== false;
+            const platformSwitchOn = config?.auto_switch_platform !== false;
+
             let targetEnv: 'ide' | 'platform' | 'agy' | undefined = undefined;
-            if (activeTargetAccounts?.ide === targetId) targetEnv = 'ide';
-            else if (activeTargetAccounts?.platform === targetId) targetEnv = 'platform';
-            else if (activeTargetAccounts?.agy === targetId) targetEnv = 'agy';
+            if (isIdeTarget && ideSwitchOn) targetEnv = 'ide';
+            else if (isPlatformTarget && platformSwitchOn) targetEnv = 'platform';
+            else if (isIdeTarget) targetEnv = 'ide';
+            else if (isPlatformTarget) targetEnv = 'platform';
+            else if (isAgyTarget) targetEnv = 'agy';
+
+            const targetAutoSwitchEnabled = autoSwitchEnabled && (
+                (isIdeTarget && ideSwitchOn) ||
+                (isPlatformTarget && platformSwitchOn) ||
+                (!isIdeTarget && !isPlatformTarget)
+            );
 
             const targetLabel = getTargetEnvLabel(targetId, activeTargetAccounts, t);
             const targetPrefix = targetLabel ? `[${targetLabel}] ` : '';
@@ -279,7 +294,7 @@ export function useQuotaAlertWatcher() {
             // 1. Grouped Alert Handling (Never send multiple toasts for the same account!)
             const claudeDepleted = weeklyClaudeDepleted || criticalModels.some(m => isClaudeModel(m.name, m.display_name) && m.percentage <= DEPLETED_THRESHOLD);
             const geminiDepleted = weeklyGeminiDepleted || criticalModels.some(m => isGeminiModel(m.name, m.display_name) && m.percentage <= DEPLETED_THRESHOLD);
-            const willAutoSwitch = autoSwitchEnabled && (claudeDepleted || geminiDepleted) && !isAutoSwitchingRef.current;
+            const willAutoSwitch = targetAutoSwitchEnabled && (claudeDepleted || geminiDepleted) && !isAutoSwitchingRef.current;
 
             const accountAlertKey = `${targetAccount.email}:grouped`;
             const lastAlertTime = lastAlertMap.get(accountAlertKey) || 0;
@@ -305,8 +320,8 @@ export function useQuotaAlertWatcher() {
                 sendDesktopNotification(alertTitle, alertMsg);
             }
 
-            // 2. Intelligent Auto-Switching or In-App Guidance on Quota Depletion (<= 5%)
-            if (autoSwitchEnabled && (claudeDepleted || geminiDepleted) && !isAutoSwitchingRef.current) {
+            // 2. Intelligent Auto-Switching or In-App Guidance on Quota Depletion
+            if (targetAutoSwitchEnabled && (claudeDepleted || geminiDepleted) && !isAutoSwitchingRef.current) {
                 const lastSwitch = lastAutoSwitchMap.get(targetAccount.id) || 0;
                 if (now - lastSwitch < AUTO_SWITCH_COOLDOWN_MS) {
                     continue;
@@ -517,5 +532,5 @@ export function useQuotaAlertWatcher() {
                 }
             }
         }
-    }, [accounts, currentAccount, activeTargetAccounts, config?.auto_switch_on_quota, config?.auto_switch_threshold_percentage, config?.overlay_notifications_enabled, config?.auto_switch_countdown_secs, t, switchAccount, fetchAccounts]);
+    }, [accounts, currentAccount, activeTargetAccounts, config?.auto_switch_on_quota, config?.auto_switch_ide, config?.auto_switch_platform, config?.auto_switch_threshold_percentage, config?.overlay_notifications_enabled, config?.auto_switch_countdown_secs, t, switchAccount, fetchAccounts]);
 }

@@ -40,6 +40,10 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub auto_switch_on_quota: bool,     // Automatically switch to next account on quota exhaustion
     #[serde(default = "default_true")]
+    pub auto_switch_ide: bool,          // Enable auto-switch for IDE target (default: true)
+    #[serde(default = "default_true")]
+    pub auto_switch_platform: bool,     // Enable auto-switch for Platform target (default: true)
+    #[serde(default = "default_true")]
     pub overlay_notifications_enabled: bool, // Display floating interactive HUD notification
     #[serde(default = "default_overlay_position")]
     pub overlay_position: String,       // "top-right", "bottom-right", "top-left", "bottom-left"
@@ -231,6 +235,8 @@ impl AppConfig {
             hidden_menu_items: Vec::new(),
             cloudflared: CloudflaredConfig::default(),
             auto_switch_on_quota: true,
+            auto_switch_ide: true,
+            auto_switch_platform: true,
             overlay_notifications_enabled: true,
             overlay_position: "top-right".to_string(),
             auto_switch_countdown_secs: 30,
