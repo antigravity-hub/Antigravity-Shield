@@ -268,7 +268,7 @@ pub fn start_scheduler(
         let mut last_quota_refresh = 0i64;
         let mut last_db_sync = 0i64;
         let mut poll_states: HashMap<String, ActivePollState> = HashMap::new();
-        let mut last_auto_switch_times: HashMap<&'static str, i64> = HashMap::new();
+        let mut last_auto_switch_times: HashMap<String, i64> = HashMap::new();
 
         loop {
             // Check every 15 seconds against configured intervals
@@ -280,38 +280,53 @@ pub fn start_scheduler(
 
             let now = chrono::Utc::now().timestamp();
 
-            // A1. Velocity & Runway-Aware Adaptive Polling across ALL active targets (IDE + Platform + CLI)
-            // Polling interval is computed dynamically from measured past burn rate (runway) and live log telemetry,
-            // avoiding fixed spam polling even below 30%.
+            // A1. Velocity & Runway-Aware Adaptive Polling across ALL active targets (IDE + Isolated Slots + Platform + CLI)
+            // Group targets by account_id so each account is refreshed at most once per interval,
+            // while every bound window/slot is evaluated and switched independently.
             if cfg.auto_refresh {
-                let mut monitored_targets: Vec<(String, &'static str)> = Vec::new();
-                let mut push_unique = |id: String, target: &'static str| {
-                    if !monitored_targets.iter().any(|(existing, _)| existing == &id) {
-                        monitored_targets.push((id, target));
+                let mut account_targets: Vec<(String, Vec<String>)> = Vec::new();
+                let mut push_target = |id: String, target: String| {
+                    if let Some((_, targets)) = account_targets.iter_mut().find(|(existing, _)| existing == &id) {
+                        if !targets.iter().any(|t| t == &target) {
+                            targets.push(target);
+                        }
+                    } else {
+                        account_targets.push((id, vec![target]));
                     }
                 };
 
-                // 1. Live heartbeat from connected IDE
+                // 1. Live heartbeat from connected regular IDE
                 if let Some(live_email) = crate::modules::ide_scanner::get_active_ide_email() {
                     if let Ok(Some(live_acc)) = crate::modules::account::find_account_by_email(&live_email) {
-                        push_unique(live_acc.id, "ide");
+                        push_target(live_acc.id, "ide".to_string());
                     }
                 }
-                // 2. Include ALL active targets simultaneously (IDE + Platform + CLI/agy)
+                // 2. Include ALL active standard targets simultaneously (IDE + Platform + CLI/agy)
                 if let Ok(targets) = crate::modules::account::get_active_target_accounts() {
                     if let Some(id) = targets.ide {
-                        push_unique(id, "ide");
+                        push_target(id, "ide".to_string());
                     }
                     if let Some(id) = targets.platform {
-                        push_unique(id, "platform");
+                        push_target(id, "platform".to_string());
                     }
                     if let Some(id) = targets.agy {
-                        push_unique(id, "agy");
+                        push_target(id, "agy".to_string());
                     }
                 }
-                // 3. Fall back to current account only when no target slot is populated
-                drop(push_unique);
-                if monitored_targets.is_empty() {
+                // 3. Include ALL currently running isolated IDE slots (slot_1..slot_4)
+                let running_ide_slots: Vec<crate::modules::integration::IdeSlotInfo> =
+                    crate::modules::integration::get_active_ide_slots()
+                        .into_iter()
+                        .filter(|s| s.is_running)
+                        .collect();
+                for slot in &running_ide_slots {
+                    if !slot.account_id.is_empty() {
+                        push_target(slot.account_id.clone(), slot.slot_id.clone());
+                    }
+                }
+                // 4. Fall back to current account only when no target slot is populated
+                drop(push_target);
+                if account_targets.is_empty() {
                     if let Ok(Some(curr_id)) = crate::modules::account::get_current_account_id() {
                         let fallback_target = if crate::modules::process::is_antigravity_running(Some("ide")) {
                             "ide"
@@ -320,19 +335,24 @@ pub fn start_scheduler(
                         } else {
                             "ide"
                         };
-                        monitored_targets.push((curr_id, fallback_target));
+                        account_targets.push((curr_id, vec![fallback_target.to_string()]));
                     }
                 }
 
                 // Prune stale poll state entries for accounts no longer active
-                poll_states.retain(|id, _| monitored_targets.iter().any(|(mid, _)| mid == id));
+                poll_states.retain(|id, _| account_targets.iter().any(|(mid, _)| mid == id));
 
                 // Snapshot live log telemetry once per scheduler tick
                 let live_act = crate::modules::brain_scanner::get_live_activity_snapshot();
                 let is_heavy_burst = live_act.active_chats_count >= 2 || live_act.tokens_burned_last_60s >= 10_000;
                 let has_live_tokens = (now - live_act.last_activity_timestamp) <= 90;
 
-                for (acc_id, monitored_target) in monitored_targets {
+                // Track all account IDs already occupied by any window/slot (or claimed during this tick)
+                let mut busy_account_ids: std::collections::HashSet<String> =
+                    account_targets.iter().map(|(id, _)| id.clone()).collect();
+
+                for (acc_id, bound_targets) in account_targets {
+                    let monitored_target = bound_targets.join(",");
                     if let Ok(acc) = crate::modules::account::load_account(&acc_id) {
                         if !acc.disabled && !acc.proxy_disabled && !acc.validation_blocked {
                             if let Some(ref q) = acc.quota {
@@ -434,13 +454,8 @@ pub fn start_scheduler(
                                                     }
                                                     state.last_observed_pct = Some(new_min);
 
-                                                    // [PREEMPTIVE AUTO-SWITCH] Graceful handover based on Hard Floor (<=2%), Runway (Time-To-Depletion), Burst Danger & User Threshold
-                                                    let target_auto_switch_enabled = match monitored_target {
-                                                        "ide" => cfg.auto_switch_ide,
-                                                        "platform" => cfg.auto_switch_platform,
-                                                        _ => true,
-                                                    };
-                                                    if cfg.auto_switch_on_quota && target_auto_switch_enabled {
+                                                    // [PREEMPTIVE AUTO-SWITCH] Per-target handover across IDE, isolated slots (slot_1..slot_4), Platform & CLI
+                                                    if cfg.auto_switch_on_quota {
                                                         let user_threshold = cfg.auto_switch_threshold_percentage.clamp(1, 90) as i32;
                                                         let is_critical_runway = state.estimated_runway_mins.map_or(false, |r| r > 0.0 && r <= 2.5);
                                                         let is_weekly_exhausted = refreshed_acc.quota.as_ref().map_or(false, |q| q.has_weekly_limit_hit() || q.is_gemini_exhausted());
@@ -450,106 +465,133 @@ pub fn start_scheduler(
                                                         let is_threshold_hit = new_min <= user_threshold;
 
                                                         if is_hard_floor || is_runway_danger || is_burst_danger || is_threshold_hit {
-                                                            let last_target_switch = last_auto_switch_times.get(monitored_target).copied().unwrap_or(0);
-                                                            if now - last_target_switch >= 60 {
-                                                                if let Ok(all_accs) = crate::modules::account::list_accounts() {
-                                                                    let active_targets = crate::modules::account::get_active_target_accounts().ok();
-                                                                    let other_active_id = match monitored_target {
-                                                                        "ide" => active_targets.as_ref().and_then(|t| t.platform.clone()),
-                                                                        "platform" => active_targets.as_ref().and_then(|t| t.ide.clone()),
-                                                                        _ => None,
-                                                                    };
+                                                            let all_accs = crate::modules::account::list_accounts().ok();
+                                                            for target_key in &bound_targets {
+                                                                let is_isolated_slot = target_key.starts_with("slot_");
+                                                                let target_auto_switch_enabled = if target_key == "ide" || is_isolated_slot {
+                                                                    cfg.auto_switch_ide
+                                                                } else if target_key == "platform" {
+                                                                    cfg.auto_switch_platform
+                                                                } else {
+                                                                    true
+                                                                };
+                                                                if !target_auto_switch_enabled {
+                                                                    continue;
+                                                                }
 
-                                                                    let mut candidates: Vec<_> = all_accs
-                                                                        .into_iter()
-                                                                        .filter(|a| {
-                                                                            a.id != refreshed_acc.id
-                                                                                && !a.disabled
-                                                                                && !a.proxy_disabled
-                                                                                && !a.validation_blocked
-                                                                                && a.quota.as_ref().map_or(false, |q| {
-                                                                                    !q.is_forbidden && !q.has_weekly_limit_hit() && !q.is_gemini_exhausted()
-                                                                                })
-                                                                        })
-                                                                        .collect();
+                                                                let last_target_switch = last_auto_switch_times.get(target_key.as_str()).copied().unwrap_or(0);
+                                                                if now - last_target_switch < 60 {
+                                                                    continue;
+                                                                }
 
-                                                                    // Prioritize candidates that are NOT currently active on the other environment!
-                                                                    // This prevents IDE and Platform from collapsing onto the same account.
-                                                                    if let Some(ref other_id) = other_active_id {
-                                                                        let unshared: Vec<_> = candidates.iter().filter(|c| &c.id != other_id).cloned().collect();
-                                                                        if !unshared.is_empty() {
-                                                                            candidates = unshared;
-                                                                        }
+                                                                let Some(ref all_accs_list) = all_accs else {
+                                                                    continue;
+                                                                };
+
+                                                                let mut candidates: Vec<_> = all_accs_list
+                                                                    .iter()
+                                                                    .filter(|a| {
+                                                                        a.id != refreshed_acc.id
+                                                                            && !a.disabled
+                                                                            && !a.proxy_disabled
+                                                                            && !a.validation_blocked
+                                                                            && a.quota.as_ref().map_or(false, |q| {
+                                                                                !q.is_forbidden && !q.has_weekly_limit_hit() && !q.is_gemini_exhausted()
+                                                                            })
+                                                                    })
+                                                                    .cloned()
+                                                                    .collect();
+
+                                                                // Prioritize candidates NOT currently active on ANY other window/slot (regular IDE, Platform, AGY, or isolated slot_1..slot_4)
+                                                                let unshared: Vec<_> = candidates
+                                                                    .iter()
+                                                                    .filter(|c| !busy_account_ids.contains(&c.id))
+                                                                    .cloned()
+                                                                    .collect();
+                                                                if !unshared.is_empty() {
+                                                                    candidates = unshared;
+                                                                }
+
+                                                                candidates.sort_by(|a, b| {
+                                                                    let a_busy = busy_account_ids.contains(&a.id);
+                                                                    let b_busy = busy_account_ids.contains(&b.id);
+                                                                    if a_busy != b_busy {
+                                                                        return a_busy.cmp(&b_busy);
                                                                     }
+                                                                    let pct_b = b.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
+                                                                    let pct_a = a.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
+                                                                    pct_b.cmp(&pct_a)
+                                                                });
 
-                                                                    candidates.sort_by(|a, b| {
-                                                                        let a_is_other = other_active_id.as_deref() == Some(&a.id);
-                                                                        let b_is_other = other_active_id.as_deref() == Some(&b.id);
-                                                                        if a_is_other != b_is_other {
-                                                                            return a_is_other.cmp(&b_is_other);
-                                                                        }
-                                                                        let pct_b = b.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
-                                                                        let pct_a = a.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
-                                                                        pct_b.cmp(&pct_a)
-                                                                    });
+                                                                if let Some(best_cand) = candidates.first() {
+                                                                    let cand_pct = best_cand.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
+                                                                    if cand_pct > new_min && cand_pct > 15 {
+                                                                        logger::log_info(&format!(
+                                                                            "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED [{}]: {} at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
+                                                                            target_key, refreshed_acc.email, new_min, state.estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
+                                                                        ));
+                                                                        last_auto_switch_times.insert(target_key.clone(), now);
 
-                                                                    if let Some(best_cand) = candidates.first() {
-                                                                        let cand_pct = best_cand.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
-                                                                        if cand_pct > new_min && cand_pct > 15 {
-                                                                            logger::log_info(&format!(
-                                                                                "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED [{}]: {} at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
-                                                                                monitored_target, refreshed_acc.email, new_min, state.estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
-                                                                            ));
-                                                                            last_auto_switch_times.insert(monitored_target, now);
-
+                                                                        let switch_res = if is_isolated_slot {
+                                                                            crate::modules::integration::switch_ide_slot_account(
+                                                                                target_key.clone(),
+                                                                                best_cand.id.clone(),
+                                                                            )
+                                                                            .await
+                                                                            .map(|_| ())
+                                                                        } else {
                                                                             let sys_manager = match app_handle_for_daemon.as_ref() {
                                                                                 Some(app) => crate::modules::integration::SystemManager::Desktop(app.clone()),
                                                                                 None => crate::modules::integration::SystemManager::Headless,
                                                                             };
                                                                             let service = crate::modules::account_service::AccountService::new(sys_manager);
+                                                                            service.switch_account(&best_cand.id, Some(target_key.as_str())).await
+                                                                        };
 
-                                                                            if let Err(e) = service.switch_account(&best_cand.id, Some(monitored_target)).await {
-                                                                                logger::log_error(&format!("[Scheduler] Preemptive auto-switch execution failed: {}", e));
-                                                                            } else {
-                                                                                if let Some(ref app) = app_handle_for_daemon {
-                                                                                    crate::modules::tray::update_tray_menus(app);
-                                                                                }
-
-                                                                                let inst_lock = proxy_state_for_daemon.instance.read().await;
-                                                                                if let Some(instance) = inst_lock.as_ref() {
-                                                                                    let _ = instance.token_manager.reload_account(&best_cand.id).await;
-                                                                                }
-                                                                                drop(inst_lock);
-
-                                                                                if let Some(ref app) = app_handle_for_daemon {
-                                                                                    use tauri::Emitter;
-                                                                                    let _ = app.emit("auto-switch-executed", serde_json::json!({
-                                                                                        "target": monitored_target,
-                                                                                        "from_id": refreshed_acc.id,
-                                                                                        "from_email": refreshed_acc.email,
-                                                                                        "from_pct": new_min,
-                                                                                        "to_id": best_cand.id,
-                                                                                        "to_email": best_cand.email,
-                                                                                        "to_pct": cand_pct,
-                                                                                        "runway_mins": state.estimated_runway_mins.unwrap_or(0.0),
-                                                                                        "reason": if is_weekly_exhausted {
-                                                                                            "Google Gemini weekly limit reached (0% remaining)".to_string()
-                                                                                        } else if is_critical_runway {
-                                                                                            format!("Estimated runway exhausted ({:.1} min remaining)", state.estimated_runway_mins.unwrap_or(0.0))
-                                                                                        } else if is_burst_danger {
-                                                                                            "High-concurrency token burst nearing exhaustion (<10%)".to_string()
-                                                                                        } else {
-                                                                                            format!("Quota reached critical safety floor ({}%)", new_min)
-                                                                                        }
-                                                                                    }));
-                                                                                }
-                                                                            }
+                                                                        if let Err(e) = switch_res {
+                                                                            logger::log_error(&format!("[Scheduler] Preemptive auto-switch [{}] failed: {}", target_key, e));
                                                                         } else {
-                                                                            logger::log_warn(&format!(
-                                                                                "[Scheduler] Preemptive auto-switch desired for {}, but best candidate {} only has {}% quota.",
-                                                                                refreshed_acc.email, best_cand.email, cand_pct
-                                                                            ));
+                                                                            busy_account_ids.insert(best_cand.id.clone());
+
+                                                                            if let Some(ref app) = app_handle_for_daemon {
+                                                                                crate::modules::tray::update_tray_menus(app);
+                                                                            }
+
+                                                                            let inst_lock = proxy_state_for_daemon.instance.read().await;
+                                                                            if let Some(instance) = inst_lock.as_ref() {
+                                                                                let _ = instance.token_manager.reload_account(&best_cand.id).await;
+                                                                            }
+                                                                            drop(inst_lock);
+
+                                                                            if let Some(ref app) = app_handle_for_daemon {
+                                                                                use tauri::Emitter;
+                                                                                let _ = app.emit("auto-switch-executed", serde_json::json!({
+                                                                                    "target": target_key,
+                                                                                    "is_isolated_slot": is_isolated_slot,
+                                                                                    "from_id": refreshed_acc.id,
+                                                                                    "from_email": refreshed_acc.email,
+                                                                                    "from_pct": new_min,
+                                                                                    "to_id": best_cand.id,
+                                                                                    "to_email": best_cand.email,
+                                                                                    "to_pct": cand_pct,
+                                                                                    "runway_mins": state.estimated_runway_mins.unwrap_or(0.0),
+                                                                                    "reason": if is_weekly_exhausted {
+                                                                                        "Google Gemini weekly limit reached (0% remaining)".to_string()
+                                                                                    } else if is_critical_runway {
+                                                                                        format!("Estimated runway exhausted ({:.1} min remaining)", state.estimated_runway_mins.unwrap_or(0.0))
+                                                                                    } else if is_burst_danger {
+                                                                                        "High-concurrency token burst nearing exhaustion (<10%)".to_string()
+                                                                                    } else {
+                                                                                        format!("Quota reached critical safety floor ({}%)", new_min)
+                                                                                    }
+                                                                                }));
+                                                                            }
                                                                         }
+                                                                    } else {
+                                                                        logger::log_warn(&format!(
+                                                                            "[Scheduler] Preemptive auto-switch desired for [{}] ({}), but best candidate {} only has {}% quota.",
+                                                                            target_key, refreshed_acc.email, best_cand.email, cand_pct
+                                                                        ));
                                                                     }
                                                                 }
                                                             }
