@@ -809,8 +809,12 @@ export const SkillsTab: React.FC = () => {
                         {skill.title}
                       </h3>
                       <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>v{skill.version}</span>
-                        <span>•</span>
+                        {skill.version && (
+                          <>
+                            <span>v{skill.version}</span>
+                            <span>•</span>
+                          </>
+                        )}
                         <span className="truncate">{skill.author}</span>
                       </div>
                     </div>

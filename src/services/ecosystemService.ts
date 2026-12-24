@@ -83,6 +83,7 @@ export async function fetchSkills(): Promise<SkillItem[]> {
   // Load dynamic telemetry updates (from previous live syncs)
   const STORAGE_KEY_TELEMETRY = 'antigravity_ecosystem_telemetry_cache';
   let telemetryCache: Record<string, {
+    version?: string | null;
     installs?: number | string;
     stars?: number | string;
     isOfficial?: boolean;
@@ -133,6 +134,12 @@ export async function fetchSkills(): Promise<SkillItem[]> {
     const isOfficial = dynamicTelemetry?.isOfficial ?? remote.isOfficial;
     const isVerifiedMaker = dynamicTelemetry?.isVerifiedMaker ?? remote.isVerifiedMaker;
     const auditStatus = dynamicTelemetry?.auditStatus ?? remote.auditStatus;
+    const hasTelemetryVersion =
+      dynamicTelemetry !== undefined &&
+      Object.prototype.hasOwnProperty.call(dynamicTelemetry, 'version');
+    const version = hasTelemetryVersion
+      ? (dynamicTelemetry.version || undefined)
+      : (remote.version && remote.version !== '1.0.0' ? remote.version : undefined);
     const audits =
       Array.isArray(dynamicTelemetry?.audits) && dynamicTelemetry.audits.length > 0
         ? dynamicTelemetry.audits
@@ -149,6 +156,7 @@ export async function fetchSkills(): Promise<SkillItem[]> {
       }
       skillMap.set(remote.id, {
         ...remote,
+        version: matchedLocal.version || version,
         isInstalled: true,
         isEnabled: matchedLocal.isEnabled,
         installs,
@@ -170,6 +178,7 @@ export async function fetchSkills(): Promise<SkillItem[]> {
         (remote.slug ? localOverrides[remote.slug] : undefined);
       skillMap.set(remote.id, {
         ...remote,
+        version,
         installs,
         stars,
         isOfficial,
@@ -202,7 +211,7 @@ export async function fetchSkills(): Promise<SkillItem[]> {
       description: meta.description || `Upstream skill from ${owner}/${repo}`,
       category: meta.category || 'coding',
       author: meta.author || owner || 'Community',
-      version: meta.version || '1.0.0',
+      version: meta.version || undefined,
       owner: owner || undefined,
       repo: owner && repo ? `${owner}/${repo}` : undefined,
       repository: owner && repo ? `https://github.com/${owner}/${repo}` : undefined,
@@ -318,7 +327,7 @@ export async function syncMarketplaceTelemetry(
       description: skillMeta.description,
       category: skillMeta.category || 'coding',
       author: skillMeta.author || owner || 'Community',
-      version: skillMeta.version || '1.0.0',
+      version: skillMeta.version || undefined,
       owner: owner || undefined,
       repo: owner && repo ? `${owner}/${repo}` : undefined,
       repository: owner && repo ? `https://github.com/${owner}/${repo}` : undefined,
@@ -338,6 +347,7 @@ export async function syncMarketplaceTelemetry(
       description: updateItem.description,
       category: updateItem.category,
       author: updateItem.author,
+      version: skillMeta.version ?? null,
       installs: skillMeta.installs,
       stars: skillMeta.stars,
       isOfficial: skillMeta.isOfficial,

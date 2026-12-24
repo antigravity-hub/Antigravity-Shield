@@ -470,6 +470,7 @@ pub fn split_frontmatter<'a>(content: &'a str) -> (Vec<&'a str>, &'a str) {
 pub fn parse_frontmatter_lines(lines: &[&str]) -> ParsedFrontmatter {
     let mut result = ParsedFrontmatter::default();
     let mut i = 0;
+    let mut in_metadata = false;
 
     while i < lines.len() {
         let line = lines[i];
@@ -480,9 +481,30 @@ pub fn parse_frontmatter_lines(lines: &[&str]) -> ParsedFrontmatter {
             continue;
         }
 
+        let is_indented = line.starts_with(' ') || line.starts_with('\t');
+
         if let Some(colon_idx) = line.find(':') {
             let key = line[..colon_idx].trim().to_lowercase();
             let val_part = line[colon_idx + 1..].trim();
+
+            if !is_indented {
+                in_metadata = key == "metadata" && val_part.is_empty();
+            }
+
+            if is_indented && in_metadata && key == "version" && result.version.is_none() {
+                let clean_val = strip_quotes(val_part);
+                if !clean_val.is_empty() {
+                    result.version = Some(clean_val);
+                }
+                i += 1;
+                continue;
+            }
+
+            // Ignore unrelated indented nested keys so they don't clobber top-level fields
+            if is_indented {
+                i += 1;
+                continue;
+            }
 
             // Folded (>, >-) or literal (|, |-) multiline scalars
             if val_part == ">" || val_part == ">-" || val_part == "|" || val_part == "|-" {

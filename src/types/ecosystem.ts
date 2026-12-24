@@ -139,7 +139,7 @@ export interface SkillItem extends SkillManifestMetadata {
   description: string;     // Procedural description
   category: SkillCategory;
   author: string;          // Author or organization
-  version: string;         // Semantic version string
+  version?: string;        // Semantic version string (omitted when upstream SKILL.md does not declare one)
   icon?: string;           // Lucide icon identifier
   triggers?: string[];     // Array of triggers, e.g. ["/find-skills", "search skills"]
   scope?: 'global' | 'workspace'; // Scope
