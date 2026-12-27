@@ -346,9 +346,10 @@ export function useQuotaAlertWatcher() {
                     switchMsg: string,
                     modelSwitchMode?: { canFocusApp: boolean; geminiScore: number }
                 ) => {
-                    // Do not show intrusive floating countdown overlay or notifications for IDE environment
+                    // Seamless immediate auto-switch for IDE and Platform (no 30s countdown/snooze gate)
                     const isIdeSwitch = targetEnv === 'ide' || (activeTargetAccounts?.ide === sourceAccount.id);
-                    const overlayEnabled = config?.overlay_notifications_enabled !== false && !isIdeSwitch;
+                    const isPlatformSwitch = targetEnv === 'platform' || (activeTargetAccounts?.platform === sourceAccount.id);
+                    const overlayEnabled = config?.overlay_notifications_enabled !== false && !isIdeSwitch && !isPlatformSwitch;
                     const countdownSecs = config?.auto_switch_countdown_secs || 30;
 
                     isAutoSwitchingRef.current = true;

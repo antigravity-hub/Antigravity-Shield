@@ -455,14 +455,23 @@ pub fn start_scheduler(
                                                     state.last_observed_pct = Some(new_min);
 
                                                     // [PREEMPTIVE AUTO-SWITCH] Per-target handover across IDE, isolated slots (slot_1..slot_4), Platform & CLI
+                                                    // Trigger auto-switch only on Gemini exhaustion/low quota; never restart on Claude-only depletion.
                                                     if cfg.auto_switch_on_quota {
+                                                        let gemini_min = new_q.get_gemini_min_percentage();
                                                         let user_threshold = cfg.auto_switch_threshold_percentage.clamp(1, 90) as i32;
                                                         let is_critical_runway = state.estimated_runway_mins.map_or(false, |r| r > 0.0 && r <= 2.5);
-                                                        let is_weekly_exhausted = refreshed_acc.quota.as_ref().map_or(false, |q| q.has_weekly_limit_hit() || q.is_gemini_exhausted());
-                                                        let is_hard_floor = new_min <= 2 || is_weekly_exhausted;
-                                                        let is_runway_danger = new_min <= user_threshold.max(5) && is_critical_runway;
-                                                        let is_burst_danger = new_min <= 10 && is_heavy_burst;
-                                                        let is_threshold_hit = new_min <= user_threshold;
+                                                        let is_weekly_exhausted = new_q.is_gemini_exhausted();
+                                                        let is_hard_floor = gemini_min <= 2 || is_weekly_exhausted;
+                                                        let is_runway_danger = gemini_min <= user_threshold.max(5) && is_critical_runway;
+                                                        let is_burst_danger = gemini_min <= 10 && is_heavy_burst;
+                                                        let is_threshold_hit = gemini_min <= user_threshold;
+
+                                                        if !is_hard_floor && !is_runway_danger && !is_burst_danger && !is_threshold_hit && new_min <= user_threshold {
+                                                            logger::log_warn(&format!(
+                                                                "[Scheduler] Non-Gemini (Claude) quota low for [{}] ({} at {}%, Gemini at {}%) — alerting only, skipping auto-switch.",
+                                                                monitored_target, refreshed_acc.email, new_min, gemini_min
+                                                            ));
+                                                        }
 
                                                         if is_hard_floor || is_runway_danger || is_burst_danger || is_threshold_hit {
                                                             let all_accs = crate::modules::account::list_accounts().ok();
@@ -525,10 +534,10 @@ pub fn start_scheduler(
 
                                                                 if let Some(best_cand) = candidates.first() {
                                                                     let cand_pct = best_cand.quota.as_ref().map_or(0, |q| q.get_gemini_min_percentage());
-                                                                    if cand_pct > new_min && cand_pct > 15 {
+                                                                    if cand_pct > gemini_min && cand_pct > 15 {
                                                                         logger::log_info(&format!(
-                                                                            "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED [{}]: {} at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
-                                                                            target_key, refreshed_acc.email, new_min, state.estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
+                                                                            "[Scheduler] ⚡ PREEMPTIVE AUTO-SWITCH TRIGGERED [{}]: {} Gemini at {}% (runway: {:.1}m, weekly_exhausted: {}, heavy_burst: {}). Handing over to standby: {} at {}%.",
+                                                                            target_key, refreshed_acc.email, gemini_min, state.estimated_runway_mins.unwrap_or(0.0), is_weekly_exhausted, is_heavy_burst, best_cand.email, cand_pct
                                                                         ));
                                                                         last_auto_switch_times.insert(target_key.clone(), now);
 
@@ -570,7 +579,7 @@ pub fn start_scheduler(
                                                                                     "is_isolated_slot": is_isolated_slot,
                                                                                     "from_id": refreshed_acc.id,
                                                                                     "from_email": refreshed_acc.email,
-                                                                                    "from_pct": new_min,
+                                                                                    "from_pct": gemini_min,
                                                                                     "to_id": best_cand.id,
                                                                                     "to_email": best_cand.email,
                                                                                     "to_pct": cand_pct,
@@ -582,7 +591,7 @@ pub fn start_scheduler(
                                                                                     } else if is_burst_danger {
                                                                                         "High-concurrency token burst nearing exhaustion (<10%)".to_string()
                                                                                     } else {
-                                                                                        format!("Quota reached critical safety floor ({}%)", new_min)
+                                                                                        format!("Quota reached critical safety floor ({}%)", gemini_min)
                                                                                     }
                                                                                 }));
                                                                             }
