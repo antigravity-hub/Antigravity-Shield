@@ -275,6 +275,35 @@ pub fn is_lite_mode() -> bool {
     )
 }
 
+/// Resolve the static React/Vite Web UI directory (`dist/`) for headless serving.
+pub fn resolve_web_dist_dir(explicit: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    if let Some(dir) = explicit {
+        if dir.is_dir() && dir.join("index.html").is_file() {
+            return Some(dir.to_path_buf());
+        }
+    }
+    if let Ok(env_dir) = std::env::var("ABV_DIST_PATH") {
+        let p = std::path::PathBuf::from(env_dir);
+        if p.is_dir() && p.join("index.html").is_file() {
+            return Some(p);
+        }
+    }
+    let mut candidates = vec![
+        std::path::PathBuf::from("dist"),
+        std::path::PathBuf::from("/usr/share/antigravity-shield/dist"),
+        std::path::PathBuf::from("/usr/lib/antigravity-shield/dist"),
+    ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.insert(0, parent.join("dist"));
+            candidates.insert(1, parent.join("../share/antigravity-shield/dist"));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_dir() && p.join("index.html").is_file())
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -576,7 +576,8 @@ impl TokenManager {
         let tm = self.clone();
 
         let handle = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+            let cleanup_secs = if crate::constants::is_lite_mode() { 60 } else { 15 };
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(cleanup_secs));
             loop {
                 tokio::select! {
                     _ = cancel.cancelled() => {

@@ -235,7 +235,19 @@ pub fn run() {
     }
 
     if is_headless {
-        info!("Starting in HEADLESS mode...");
+        info!(
+            "Starting in HEADLESS mode{}...",
+            if constants::is_lite_mode() { " (lite mode)" } else { "" }
+        );
+
+        let web_dir_arg = args
+            .windows(2)
+            .find(|w| w[0] == "--web-dir")
+            .map(|w| std::path::PathBuf::from(&w[1]));
+        if let Some(dist_dir) = constants::resolve_web_dist_dir(web_dir_arg.as_deref()) {
+            std::env::set_var("ABV_DIST_PATH", &dist_dir);
+            info!("Web UI static assets detected at {}", dist_dir.display());
+        }
 
         let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
         rt.block_on(async {

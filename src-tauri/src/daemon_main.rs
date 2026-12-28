@@ -144,34 +144,6 @@ OPTIONS:
     );
 }
 
-fn resolve_web_dist_dir(explicit: Option<&PathBuf>) -> Option<PathBuf> {
-    if let Some(dir) = explicit {
-        if dir.is_dir() && dir.join("index.html").is_file() {
-            return Some(dir.clone());
-        }
-    }
-    if let Ok(env_dir) = std::env::var("ABV_DIST_PATH") {
-        let p = PathBuf::from(env_dir);
-        if p.is_dir() && p.join("index.html").is_file() {
-            return Some(p);
-        }
-    }
-    let mut candidates = vec![
-        PathBuf::from("dist"),
-        PathBuf::from("/usr/share/antigravity-shield/dist"),
-        PathBuf::from("/usr/lib/antigravity-shield/dist"),
-    ];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            candidates.insert(0, parent.join("dist"));
-            candidates.insert(1, parent.join("../share/antigravity-shield/dist"));
-        }
-    }
-    candidates
-        .into_iter()
-        .find(|p| p.is_dir() && p.join("index.html").is_file())
-}
-
 fn parse_import_entries(content: &str) -> Result<Vec<BulkImportAccount>, String> {
     if let Ok(list) = serde_json::from_str::<Vec<BulkImportAccount>>(content) {
         return Ok(list);
@@ -354,7 +326,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Wire static Web UI directory if present (enables full browser UI without WebKitGTK)
-    if let Some(dist_dir) = resolve_web_dist_dir(cli.web_dir.as_ref()) {
+    if let Some(dist_dir) =
+        antigravity_shield_lib::constants::resolve_web_dist_dir(cli.web_dir.as_deref())
+    {
         std::env::set_var("ABV_DIST_PATH", &dist_dir);
         info!("Web UI static assets detected at {}", dist_dir.display());
     }

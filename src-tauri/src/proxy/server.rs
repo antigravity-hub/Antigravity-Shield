@@ -1025,7 +1025,7 @@ impl AxumServer {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(100 * 1024 * 1024); // default 100MB
-        tracing::info!("request体大小限制: {} MB", max_body_size / 1024 / 1024);
+        tracing::info!("Request body size limit: {} MB", max_body_size / 1024 / 1024);
 
         let toolkit_routes_with_auth = toolkit_routes
             .clone()
@@ -1098,15 +1098,15 @@ impl AxumServer {
                     break;
                 }
                 Err(e) => {
-                    tracing::warn!("地址 {} 绑定failed (尝试下一备用端口): {}", try_addr, e);
+                    tracing::warn!("Failed to bind {} (trying fallback port): {}", try_addr, e);
                 }
             }
         }
 
         let (addr, listener) = listener_opt
-            .ok_or_else(|| format!("所有候选端口绑定均failed (首选端口: {})", port))?;
+            .ok_or_else(|| format!("All candidate ports failed to bind (preferred port: {})", port))?;
 
-        tracing::info!("反代service器启动在 http://{}", addr);
+        tracing::info!("Proxy gateway listening on http://{}", addr);
 
         // [Dual-Port Ingress Architecture]
         // Port 8765 is dedicated to Antigravity Platform.
