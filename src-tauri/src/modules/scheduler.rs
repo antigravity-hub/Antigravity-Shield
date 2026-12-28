@@ -270,9 +270,10 @@ pub fn start_scheduler(
         let mut poll_states: HashMap<String, ActivePollState> = HashMap::new();
         let mut last_auto_switch_times: HashMap<String, i64> = HashMap::new();
 
+        let poll_cycle_secs = if crate::constants::is_lite_mode() { 60 } else { 15 };
         loop {
-            // Check every 15 seconds against configured intervals
-            time::sleep(Duration::from_secs(15)).await;
+            // Check every 15s (60s in lite mode) against configured intervals
+            time::sleep(Duration::from_secs(poll_cycle_secs)).await;
 
             let Ok(cfg) = config::load_app_config() else {
                 continue;

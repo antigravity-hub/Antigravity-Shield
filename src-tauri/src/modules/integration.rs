@@ -1592,7 +1592,7 @@ pub(crate) fn cleanup_stale_hub_discovery_files_for_target(target_ide: Option<&s
     };
     let (_bin, app_data_subdir, _svc) = slot_config(target_ide);
     let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
-    if !daemon_dir.exists() {
+    if !daemon_dir.exists() || !has_hub_discovery_files(&daemon_dir) {
         return;
     }
     let mut system = sysinfo::System::new();
@@ -1606,19 +1606,51 @@ pub(crate) fn cleanup_stale_hub_discovery_files_for_target(target_ide: Option<&s
     }
 }
 
+fn has_hub_discovery_files(daemon_dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(daemon_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if !path.is_file() {
+            return false;
+        }
+        let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        filename.starts_with("hub_") && filename.ends_with(".json")
+    })
+}
+
 pub(crate) fn cleanup_all_stale_hub_discovery_files() {
     let home = match dirs::home_dir() {
         Some(h) => h,
         None => return,
     };
+    let candidate_dirs: Vec<_> = [
+        None,
+        Some("ide"),
+        Some("slot_1"),
+        Some("slot_2"),
+        Some("slot_3"),
+        Some("slot_4"),
+    ]
+    .into_iter()
+    .map(|target| {
+        let (_bin, app_data_subdir, _svc) = slot_config(target);
+        home.join(".gemini").join(app_data_subdir).join("daemon")
+    })
+    .filter(|dir| has_hub_discovery_files(dir))
+    .collect();
+
+    if candidate_dirs.is_empty() {
+        return;
+    }
+
     let mut system = sysinfo::System::new();
     system.refresh_processes(sysinfo::ProcessesToUpdate::All);
 
     let mut total_removed = 0usize;
-    for target in [None, Some("ide"), Some("slot_1"), Some("slot_2"), Some("slot_3"), Some("slot_4")] {
-        let (_bin, app_data_subdir, _svc) = slot_config(target);
-        let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
-        total_removed += cleanup_stale_hub_files_in_dir(&daemon_dir, &system);
+    for daemon_dir in &candidate_dirs {
+        total_removed += cleanup_stale_hub_files_in_dir(daemon_dir, &system);
     }
     if total_removed > 0 {
         crate::modules::logger::log_info(&format!(
@@ -1639,7 +1671,7 @@ pub(crate) fn refresh_ide_daemons_for_target(target_ide: Option<&str>) {
     };
     let (_bin, app_data_subdir, _svc) = slot_config(target_ide);
     let daemon_dir = home.join(".gemini").join(app_data_subdir).join("daemon");
-    if !daemon_dir.exists() {
+    if !daemon_dir.exists() || !has_hub_discovery_files(&daemon_dir) {
         return;
     }
 
@@ -2066,9 +2098,10 @@ fn save_ide_slots_map(map: &std::collections::HashMap<String, IdeSlotInfo>) -> R
     Ok(())
 }
 
-fn find_running_slot_processes(slot_id: &str) -> Vec<(u32, f64)> {
-    let mut system = sysinfo::System::new();
-    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+fn find_running_slot_processes_in_system(
+    system: &sysinfo::System,
+    slot_id: &str,
+) -> Vec<(u32, f64)> {
     let marker = format!("ide_slots{}{}", std::path::MAIN_SEPARATOR, slot_id).to_lowercase();
     let marker_fwd = format!("ide_slots/{}", slot_id).to_lowercase();
     let (_bin, app_data_subdir, _svc) = slot_config(Some(slot_id));
@@ -2088,12 +2121,30 @@ fn find_running_slot_processes(slot_id: &str) -> Vec<(u32, f64)> {
     result
 }
 
+fn find_running_slot_processes(slot_id: &str) -> Vec<(u32, f64)> {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    find_running_slot_processes_in_system(&system, slot_id)
+}
+
 pub fn get_active_ide_slots() -> Vec<IdeSlotInfo> {
     let mut map = load_ide_slots_map();
+    if map.is_empty() {
+        return Vec::new();
+    }
+    let slot_ids: Vec<&str> = ["slot_1", "slot_2", "slot_3", "slot_4"]
+        .into_iter()
+        .filter(|id| map.contains_key(*id))
+        .collect();
+    if slot_ids.is_empty() {
+        return Vec::new();
+    }
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All);
     let mut result = Vec::new();
-    for slot_id in ["slot_1", "slot_2", "slot_3", "slot_4"] {
+    for slot_id in slot_ids {
         if let Some(mut info) = map.remove(slot_id) {
-            let procs = find_running_slot_processes(slot_id);
+            let procs = find_running_slot_processes_in_system(&system, slot_id);
             info.is_running = !procs.is_empty();
             info.pid = procs.first().map(|p| p.0);
             info.memory_mb = procs.iter().map(|p| p.1).sum();

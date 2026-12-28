@@ -1069,13 +1069,17 @@ impl AxumServer {
             .with_state(state.clone());
 
         // Static file hosting for Headless/Docker/Web UI mode (no WebKitGTK required)
-        let dist_path = std::env::var("ABV_DIST_PATH").unwrap_or_else(|_| "dist".to_string());
-        let app = if std::path::Path::new(&dist_path).exists() {
-            tracing::info!("Serving Web UI static assets from: {}", dist_path);
-            app.fallback_service(tower_http::services::ServeDir::new(&dist_path).fallback(
-                tower_http::services::ServeFile::new(format!("{}/index.html", dist_path)),
-            ))
+        let app = if let Some(dist_path) = crate::constants::resolve_web_dist_dir(None) {
+            let index_html = dist_path.join("index.html");
+            tracing::info!("Serving Web UI static assets from: {}", dist_path.display());
+            app.fallback_service(
+                tower_http::services::ServeDir::new(&dist_path)
+                    .fallback(tower_http::services::ServeFile::new(index_html)),
+            )
         } else {
+            tracing::warn!(
+                "Web UI static dist/ directory not found (set ABV_DIST_PATH or pass --web-dir to enable browser dashboard)"
+            );
             app
         };
 

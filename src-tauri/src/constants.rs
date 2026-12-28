@@ -266,13 +266,23 @@ pub fn is_lite_mode() -> bool {
     if LITE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
         return true;
     }
-    matches!(
-        std::env::var("SHIELD_LITE_MODE")
-            .or_else(|_| std::env::var("AGY_LITE_MODE"))
-            .ok()
-            .as_deref(),
-        Some("1") | Some("true") | Some("TRUE") | Some("yes")
-    )
+    let is_truthy = |val: &str| {
+        let trimmed = val.trim();
+        trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
+    };
+    if let Ok(val) = std::env::var("SHIELD_LITE_MODE") {
+        if is_truthy(&val) {
+            return true;
+        }
+    }
+    if let Ok(val) = std::env::var("AGY_LITE_MODE") {
+        if is_truthy(&val) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Resolve the static React/Vite Web UI directory (`dist/`) for headless serving.
@@ -291,12 +301,21 @@ pub fn resolve_web_dist_dir(explicit: Option<&std::path::Path>) -> Option<std::p
     let mut candidates = vec![
         std::path::PathBuf::from("dist"),
         std::path::PathBuf::from("/usr/share/antigravity-shield/dist"),
+        std::path::PathBuf::from("/usr/share/antigravity-shield/_up_/dist"),
         std::path::PathBuf::from("/usr/lib/antigravity-shield/dist"),
+        std::path::PathBuf::from("/usr/lib/antigravity-shield/_up_/dist"),
+        std::path::PathBuf::from("/usr/lib/Antigravity Shield/dist"),
+        std::path::PathBuf::from("/usr/lib/Antigravity Shield/_up_/dist"),
     ];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             candidates.insert(0, parent.join("dist"));
-            candidates.insert(1, parent.join("../share/antigravity-shield/dist"));
+            candidates.insert(1, parent.join("_up_/dist"));
+            candidates.insert(2, parent.join("../share/antigravity-shield/dist"));
+            candidates.insert(3, parent.join("../lib/antigravity-shield/dist"));
+            candidates.insert(4, parent.join("../lib/antigravity-shield/_up_/dist"));
+            candidates.insert(5, parent.join("../lib/Antigravity Shield/dist"));
+            candidates.insert(6, parent.join("../lib/Antigravity Shield/_up_/dist"));
         }
     }
     candidates
