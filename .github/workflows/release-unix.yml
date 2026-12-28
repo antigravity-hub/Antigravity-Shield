@@ -340,12 +340,176 @@ jobs:
           if-no-files-found: warn
 
   # --------------------------------------------------------------------------
+  # Linux ARM64 Build (.deb and .AppImage)
+  # --------------------------------------------------------------------------
+  build-linux-arm64:
+    name: Build Linux ARM64 (.deb, .AppImage)
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.release_tag || github.ref_name }}
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            pkg-config \
+            libsoup-3.0-dev \
+            javascriptcoregtk-4.1 \
+            libjavascriptcoregtk-4.1-dev \
+            libnm-dev \
+            xdg-utils
+
+      - name: Sync version from release tag & optimize build speed
+        shell: bash
+        run: |
+          TARGET_VER="${{ github.event.inputs.release_tag || github.ref_name }}"
+          TARGET_VER="${TARGET_VER#v}"
+          if [[ "$TARGET_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "Synchronizing project versions to $TARGET_VER via SSoT engine..."
+            node -e "
+              const fs = require('fs');
+              const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+              pkg.version = '$TARGET_VER';
+              fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+            "
+            node scripts/sync_version.mjs
+          else
+            echo "Skipping version sync: '$TARGET_VER' is not a semver release tag."
+          fi
+
+          node -e "
+            const fs = require('fs');
+            const p = 'src-tauri/tauri.conf.json';
+            if (fs.existsSync(p)) {
+              const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+              if (c.build) c.build.beforeBuildCommand = 'npx vite build';
+              fs.writeFileSync(p, JSON.stringify(c, null, 2) + '\n', 'utf8');
+              console.log('Optimized beforeBuildCommand to npx vite build');
+            }
+          "
+
+      - name: Rust setup
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+          shared-key: "tauri-shield-release-linux-arm64"
+
+      - name: Node.js setup
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: "npm"
+
+      - name: Install frontend dependencies
+        run: npm install --legacy-peer-deps --prefer-offline --no-audit --no-fund
+
+      - name: Configure updater signing key
+        shell: bash
+        env:
+          TAURI_KEY_RAW: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$TAURI_KEY_RAW" ] && [ "$TAURI_KEY_RAW" != "" ]; then
+            KEY_PATH="$RUNNER_TEMP/tauri.key"
+            printf "%s\n" "$TAURI_KEY_RAW" > "$KEY_PATH"
+            tr -d '\r' < "$KEY_PATH" > "$KEY_PATH.tmp" && mv "$KEY_PATH.tmp" "$KEY_PATH"
+            echo "TAURI_SIGNING_PRIVATE_KEY_PATH=$KEY_PATH" >> $GITHUB_ENV
+            echo "TAURI_SIGNING_PRIVATE_KEY=$TAURI_KEY_RAW" >> $GITHUB_ENV
+            echo "Signing key saved to file: $KEY_PATH"
+            node -e "
+              const fs = require('fs');
+              const p = 'src-tauri/tauri.conf.json';
+              if (fs.existsSync(p)) {
+                const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+                if (c.bundle) c.bundle.createUpdaterArtifacts = true;
+                fs.writeFileSync(p, JSON.stringify(c, null, 2), 'utf8');
+                console.log('Signing key detected: enabled createUpdaterArtifacts');
+              }
+            "
+          else
+            node -e "
+              const fs = require('fs');
+              const p = 'src-tauri/tauri.conf.json';
+              if (fs.existsSync(p)) {
+                const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+                if (c.bundle) c.bundle.createUpdaterArtifacts = false;
+                fs.writeFileSync(p, JSON.stringify(c, null, 2), 'utf8');
+                console.log('No signing key: disabled createUpdaterArtifacts');
+              }
+            "
+          fi
+
+      - name: Build Linux ARM64 packages
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ env.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PATH: ${{ env.TAURI_SIGNING_PRIVATE_KEY_PATH }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ! npx tauri build --bundles deb,appimage --ignore-version-mismatches -- --bin antigravity-shield 2>&1 | tee tauri-build-linux-arm64.log; then
+            echo "::warning::Initial Linux ARM64 build failed. Checking if caused by signing key issue..."
+            tail -n 80 tauri-build-linux-arm64.log || true
+            if grep -qiE "signature|minisign|private key|key mismatch|symbol 10|decode base64" tauri-build-linux-arm64.log; then
+              echo "::warning::Signing error detected. Retrying build with createUpdaterArtifacts disabled as fallback..."
+              node -e "
+                const fs = require('fs');
+                const p = 'src-tauri/tauri.conf.json';
+                const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+                if (c.bundle) c.bundle.createUpdaterArtifacts = false;
+                fs.writeFileSync(p, JSON.stringify(c, null, 2), 'utf8');
+              "
+              if ! npx tauri build --bundles deb,appimage --ignore-version-mismatches -- --bin antigravity-shield 2>&1 | tee -a tauri-build-linux-arm64.log; then
+                tail -n 100 tauri-build-linux-arm64.log || true
+                exit 1
+              fi
+            else
+              tail -n 100 tauri-build-linux-arm64.log || true
+              exit 1
+            fi
+          fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-linux-arm64
+          path: tauri-build-linux-arm64.log
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-linux-arm64
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/updater/*.tar.gz*
+          if-no-files-found: warn
+
+  # --------------------------------------------------------------------------
   # Publish Unix Artifacts to Existing GitHub Release
   # --------------------------------------------------------------------------
   publish-unix:
     name: Attach macOS & Linux to Release
-    needs: [build-macos, build-linux]
-    if: always() && !cancelled() && (needs.build-macos.result == 'success' || needs.build-linux.result == 'success')
+    needs: [build-macos, build-linux, build-linux-arm64]
+    if: always() && !cancelled() && (needs.build-macos.result == 'success' || needs.build-linux.result == 'success' || needs.build-linux-arm64.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -401,16 +565,30 @@ jobs:
                .platforms["darwin-x86_64"] = { url: "\($dl)/\($mac_tar)", signature: $mac_sig }')
           fi
 
-          # Add Linux platform if artifacts and signature exist
-          LINUX_SIG=$(read_sig "*.AppImage.tar.gz.sig")
-          LINUX_TAR=$(find all-artifacts -name "*.AppImage.tar.gz" -type f -exec basename {} \; 2>/dev/null | head -1)
-          if [ -n "$LINUX_SIG" ] && [ -n "$LINUX_TAR" ]; then
+          # Add Linux x86_64 platform if artifacts and signature exist
+          LINUX_SIG=$(find all-artifacts/release-assets-linux -name "*.AppImage.tar.gz.sig" -type f 2>/dev/null | head -1)
+          LINUX_TAR=$(find all-artifacts/release-assets-linux -name "*.AppImage.tar.gz" -type f -exec basename {} \; 2>/dev/null | head -1)
+          if [ -n "$LINUX_SIG" ] && [ -f "$LINUX_SIG" ] && [ -n "$LINUX_TAR" ]; then
+            LINUX_SIG_VAL=$(cat "$LINUX_SIG")
             LINUX_TAR_CLEAN="${LINUX_TAR// /.}"
             UPDATER_JSON=$(echo "$UPDATER_JSON" | jq \
               --arg dl "$DOWNLOAD_BASE" \
               --arg linux_tar "$LINUX_TAR_CLEAN" \
-              --arg linux_sig "$LINUX_SIG" \
+              --arg linux_sig "$LINUX_SIG_VAL" \
               '.platforms["linux-x86_64"] = { url: "\($dl)/\($linux_tar)", signature: $linux_sig }')
+          fi
+
+          # Add Linux ARM64 platform if artifacts and signature exist
+          LINUX_ARM_SIG=$(find all-artifacts/release-assets-linux-arm64 -name "*.AppImage.tar.gz.sig" -type f 2>/dev/null | head -1)
+          LINUX_ARM_TAR=$(find all-artifacts/release-assets-linux-arm64 -name "*.AppImage.tar.gz" -type f -exec basename {} \; 2>/dev/null | head -1)
+          if [ -n "$LINUX_ARM_SIG" ] && [ -f "$LINUX_ARM_SIG" ] && [ -n "$LINUX_ARM_TAR" ]; then
+            LINUX_ARM_SIG_VAL=$(cat "$LINUX_ARM_SIG")
+            LINUX_ARM_TAR_CLEAN="${LINUX_ARM_TAR// /.}"
+            UPDATER_JSON=$(echo "$UPDATER_JSON" | jq \
+              --arg dl "$DOWNLOAD_BASE" \
+              --arg linux_arm_tar "$LINUX_ARM_TAR_CLEAN" \
+              --arg linux_arm_sig "$LINUX_ARM_SIG_VAL" \
+              '.platforms["linux-aarch64"] = { url: "\($dl)/\($linux_arm_tar)", signature: $linux_arm_sig }')
           fi
 
           echo "$UPDATER_JSON" > release-files/updater.json
