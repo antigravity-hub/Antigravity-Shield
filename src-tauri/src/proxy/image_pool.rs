@@ -98,6 +98,14 @@ pub struct ImagePoolPermit {
     pool: Arc<TokenBucketImagePool>,
 }
 
+impl std::fmt::Debug for ImagePoolPermit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImagePoolPermit")
+            .field("account_id", &self.account_id)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Drop for ImagePoolPermit {
     fn drop(&mut self) {
         self.pool.release_slot(&self.account_id);

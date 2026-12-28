@@ -558,6 +558,51 @@ impl AxumServer {
         only_raw_quota_models: bool,
         image_scheduler_config: crate::proxy::config::ImageSchedulerConfig,
     ) -> Result<(Self, tokio::task::JoinHandle<()>), String> {
+        Self::start_with_web_fallback(
+            host,
+            port,
+            token_manager,
+            custom_mapping,
+            request_timeout,
+            upstream_proxy,
+            user_agent_override,
+            security_config,
+            zai_config,
+            monitor,
+            experimental_config,
+            debug_logging,
+            integration,
+            cloudflared_state,
+            proxy_pool_config,
+            only_raw_quota_models,
+            image_scheduler_config,
+            None,
+        )
+        .await
+    }
+
+    /// Start the Axum server with an optional custom fallback router (e.g. embedded Web UI assets).
+    pub async fn start_with_web_fallback(
+        host: String,
+        port: u16,
+        token_manager: Arc<TokenManager>,
+        custom_mapping: std::collections::HashMap<String, String>,
+        request_timeout: u64,
+        upstream_proxy: crate::proxy::config::UpstreamProxyConfig,
+        user_agent_override: Option<String>,
+        security_config: crate::proxy::ProxySecurityConfig,
+        zai_config: crate::proxy::ZaiConfig,
+        monitor: Arc<crate::proxy::monitor::ProxyMonitor>,
+        experimental_config: crate::proxy::config::ExperimentalConfig,
+        debug_logging: crate::proxy::config::DebugLoggingConfig,
+
+        integration: crate::modules::integration::SystemManager,
+        cloudflared_state: Arc<crate::commands::cloudflared::CloudflaredState>,
+        proxy_pool_config: crate::proxy::config::ProxyPoolConfig, // [NEW]
+        only_raw_quota_models: bool,
+        image_scheduler_config: crate::proxy::config::ImageSchedulerConfig,
+        web_fallback: Option<Router>,
+    ) -> Result<(Self, tokio::task::JoinHandle<()>), String> {
         let custom_mapping_state = Arc::new(tokio::sync::RwLock::new(custom_mapping));
         let proxy_state = Arc::new(tokio::sync::RwLock::new(upstream_proxy.clone()));
         let proxy_pool_state = Arc::new(tokio::sync::RwLock::new(proxy_pool_config));
@@ -1069,7 +1114,10 @@ impl AxumServer {
             .with_state(state.clone());
 
         // Static file hosting for Headless/Docker/Web UI mode (no WebKitGTK required)
-        let app = if let Some(dist_path) = crate::constants::resolve_web_dist_dir(None) {
+        let app = if let Some(fallback_router) = web_fallback {
+            tracing::info!("Serving Web UI static assets from embedded bundle");
+            app.fallback_service(fallback_router)
+        } else if let Some(dist_path) = crate::constants::resolve_web_dist_dir(None) {
             let index_html = dist_path.join("index.html");
             tracing::info!("Serving Web UI static assets from: {}", dist_path.display());
             app.fallback_service(
