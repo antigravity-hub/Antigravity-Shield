@@ -693,21 +693,22 @@ pub fn close_antigravity(timeout_secs: u64, target_ide: Option<&str>) -> Result<
                     .spawn();
             }
 
-            // Wait for graceful exit (max 5s instead of long freeze)
+            // Wait for graceful exit of ALL matching processes including GPU/renderer helpers
+            // (is_antigravity_running excludes --type= helpers, which can leave a black window on relaunch)
             let graceful_timeout = std::cmp::min(timeout_secs, 5);
             let start = std::time::Instant::now();
             while start.elapsed() < Duration::from_secs(graceful_timeout) {
-                if !is_antigravity_running(target_ide) {
+                if get_antigravity_pids(target_ide).is_empty() {
                     crate::modules::logger::log_info(
-                        "[Windows] All Antigravity processes gracefully closed. Conversation history and workspace state preserved."
+                        "[Windows] All Antigravity processes (including helpers) gracefully closed. Conversation history and workspace state preserved."
                     );
                     return Ok(());
                 }
                 thread::sleep(Duration::from_millis(400));
             }
 
-            // Phase 2: Force kill tree (taskkill /F /T) with bounded timeout if graceful exit timed out
-            if is_antigravity_running(target_ide) {
+            // Phase 2: Force kill tree (taskkill /F /T) with bounded timeout if any main or helper process lingers
+            if !get_antigravity_pids(target_ide).is_empty() {
                 let remaining_pids = get_antigravity_pids(target_ide);
                 if !remaining_pids.is_empty() {
                     crate::modules::logger::log_warn(&format!(

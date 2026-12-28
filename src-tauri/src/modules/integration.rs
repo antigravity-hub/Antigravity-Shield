@@ -362,6 +362,8 @@ impl SystemIntegration for DesktopIntegration {
 
         // 7. Launch or restart Platform so Electron loads the newly injected account
         if was_running {
+            // Brief settle pause so Windows releases GPU/singleton/SQLite locks cleanly (prevents black window)
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
             crate::modules::logger::log_info(
                 "[Desktop] Restarting Antigravity Platform with new account...",
             );

@@ -459,21 +459,20 @@ pub fn start_scheduler(
                                                     if cfg.auto_switch_on_quota {
                                                         let gemini_min = new_q.get_gemini_min_percentage();
                                                         let user_threshold = cfg.auto_switch_threshold_percentage.clamp(1, 90) as i32;
-                                                        let is_critical_runway = state.estimated_runway_mins.map_or(false, |r| r > 0.0 && r <= 2.5);
+                                                        let is_critical_runway = state.estimated_runway_mins.map_or(false, |r| r > 0.0 && r <= 2.0);
                                                         let is_weekly_exhausted = new_q.is_gemini_exhausted();
                                                         let is_hard_floor = gemini_min <= 2 || is_weekly_exhausted;
-                                                        let is_runway_danger = gemini_min <= user_threshold.max(5) && is_critical_runway;
-                                                        let is_burst_danger = gemini_min <= 10 && is_heavy_burst;
+                                                        let is_runway_danger = gemini_min <= user_threshold && is_critical_runway;
                                                         let is_threshold_hit = gemini_min <= user_threshold;
 
-                                                        if !is_hard_floor && !is_runway_danger && !is_burst_danger && !is_threshold_hit && new_min <= user_threshold {
+                                                        if !is_hard_floor && !is_runway_danger && !is_threshold_hit && new_min <= user_threshold {
                                                             logger::log_warn(&format!(
                                                                 "[Scheduler] Non-Gemini (Claude) quota low for [{}] ({} at {}%, Gemini at {}%) — alerting only, skipping auto-switch.",
                                                                 monitored_target, refreshed_acc.email, new_min, gemini_min
                                                             ));
                                                         }
 
-                                                        if is_hard_floor || is_runway_danger || is_burst_danger || is_threshold_hit {
+                                                        if is_hard_floor || is_runway_danger || is_threshold_hit {
                                                             let all_accs = crate::modules::account::list_accounts().ok();
                                                             for target_key in &bound_targets {
                                                                 let is_isolated_slot = target_key.starts_with("slot_");
@@ -588,8 +587,6 @@ pub fn start_scheduler(
                                                                                         "Google Gemini weekly limit reached (0% remaining)".to_string()
                                                                                     } else if is_critical_runway {
                                                                                         format!("Estimated runway exhausted ({:.1} min remaining)", state.estimated_runway_mins.unwrap_or(0.0))
-                                                                                    } else if is_burst_danger {
-                                                                                        "High-concurrency token burst nearing exhaustion (<10%)".to_string()
                                                                                     } else {
                                                                                         format!("Quota reached critical safety floor ({}%)", gemini_min)
                                                                                     }
