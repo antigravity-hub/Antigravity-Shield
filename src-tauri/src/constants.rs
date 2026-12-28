@@ -252,6 +252,29 @@ pub fn build_upstream_hub_user_agent() -> String {
 /// Dynamic LazyLock for upstream Hub User-Agent
 pub static UPSTREAM_HUB_USER_AGENT: LazyLock<String> = LazyLock::new(build_upstream_hub_user_agent);
 
+/// Global Low-Power / Lite mode flag (reduces background polling & disk I/O).
+static LITE_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Enable or disable Low-Power / Lite mode at runtime.
+pub fn set_lite_mode(enabled: bool) {
+    LITE_MODE.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns true if Lite mode was enabled via CLI (`--lite`) or environment
+/// (`SHIELD_LITE_MODE=1` / `AGY_LITE_MODE=1`).
+pub fn is_lite_mode() -> bool {
+    if LITE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    matches!(
+        std::env::var("SHIELD_LITE_MODE")
+            .or_else(|_| std::env::var("AGY_LITE_MODE"))
+            .ok()
+            .as_deref(),
+        Some("1") | Some("true") | Some("TRUE") | Some("yes")
+    )
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -225,6 +225,33 @@ struct LogsRequest {
     errors_only: bool,
 }
 
+#[derive(Deserialize)]
+struct BulkImportItem {
+    email: String,
+    refresh_token: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BulkImportPayload {
+    List(Vec<BulkImportItem>),
+    Wrapped { accounts: Vec<BulkImportItem> },
+}
+
+#[derive(Serialize)]
+struct ImportResponse {
+    success: bool,
+    imported: usize,
+    skipped: usize,
+    errors: Vec<String>,
+}
+
 // ============================================================================
 // Handlers
 // ============================================================================
@@ -509,6 +536,52 @@ async fn bind_device(
     }))
 }
 
+/// POST /accounts/import - Bulk import accounts from JSON backup
+async fn import_accounts(
+    Json(payload): Json<BulkImportPayload>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let items = match payload {
+        BulkImportPayload::List(v) => v,
+        BulkImportPayload::Wrapped { accounts } => accounts,
+    };
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = Vec::new();
+
+    for item in items {
+        let email = item.email.trim().to_string();
+        let refresh_token = item.refresh_token.trim().to_string();
+        if email.is_empty() || refresh_token.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let token = crate::models::TokenData::new(
+            item.access_token.unwrap_or_default(),
+            refresh_token,
+            0,
+            Some(email.clone()),
+            item.project_id,
+            None,
+            false,
+            None,
+        );
+        match account::upsert_account(email.clone(), item.name, token) {
+            Ok(_) => imported += 1,
+            Err(e) => {
+                skipped += 1;
+                errors.push(format!("{}: {}", email, e));
+            }
+        }
+    }
+
+    Ok(Json(ImportResponse {
+        success: true,
+        imported,
+        skipped,
+        errors,
+    }))
+}
+
 /// GET /logs - Get proxy logs
 async fn get_logs(
     Query(params): Query<LogsRequest>,
@@ -556,6 +629,7 @@ pub async fn start_server(
         .route("/health", get(health))
         .route("/accounts", get(list_accounts))
         .route("/accounts/current", get(get_current_account))
+        .route("/accounts/import", post(import_accounts))
         .route("/accounts/switch", post(switch_account))
         .route("/accounts/refresh", post(refresh_all_quotas))
         .route("/accounts/{id}/refresh", post(refresh_account_by_id))

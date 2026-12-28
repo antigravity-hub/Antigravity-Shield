@@ -110,7 +110,12 @@ pub fn start_ls_guardian(app: Option<tauri::AppHandle>) {
     tauri::async_runtime::spawn(async move {
         let mut cleanups: Vec<NaiveDateTime> = Vec::new();
         let mut last_alert: Option<NaiveDateTime> = None;
-        let mut interval = tokio::time::interval(Duration::from_secs(POLL_SECS));
+        let poll_secs = if crate::constants::is_lite_mode() {
+            POLL_SECS * 2
+        } else {
+            POLL_SECS
+        };
+        let mut interval = tokio::time::interval(Duration::from_secs(poll_secs));
 
         loop {
             interval.tick().await;

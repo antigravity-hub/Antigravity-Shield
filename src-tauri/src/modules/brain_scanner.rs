@@ -386,6 +386,29 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
         return Ok(result);
     }
 
+    // Fast path: skip opening SQLite entirely when no brain/ directory exists yet
+    let brain_dirs: Vec<(PathBuf, PathBuf)> = env_dirs
+        .into_iter()
+        .filter_map(|env_dir| {
+            let brain_dir = env_dir.join("brain");
+            if brain_dir.is_dir() {
+                Some((env_dir, brain_dir))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if brain_dirs.is_empty() {
+        return Ok(result);
+    }
+
+    static UUID_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap()
+    });
+    static TRANSCRIPT_CACHE: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, (u64, u128)>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
     let db_path = crate::modules::token_stats::get_db_path()?;
     let conn = Connection::open(&db_path).map_err(|e| format!("Failed to open DB: {}", e))?;
 
@@ -400,19 +423,14 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
     )
     .map_err(|e| format!("Failed to create table: {}", e))?;
 
-    let uuid_regex =
-        Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap();
+    let uuid_regex = &*UUID_REGEX;
 
     let account_email = match crate::modules::account::get_current_account() {
         Ok(Some(acc)) => acc.email,
         _ => "ershad.zolfi@gmail.com".to_string(),
     };
 
-    for env_dir in env_dirs {
-        let brain_dir = env_dir.join("brain");
-        if !brain_dir.exists() {
-            continue;
-        }
+    for (env_dir, brain_dir) in brain_dirs {
 
         let entries = match fs::read_dir(&brain_dir) {
             Ok(e) => e,
@@ -456,9 +474,29 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                 continue;
             };
 
+            // Fast mtime + size check: skip unchanged transcripts without reopening or scanning
+            let sig = std::fs::metadata(&transcript_path).ok().map(|m| {
+                let len = m.len();
+                let mtime = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                (len, mtime)
+            });
+            if let Some(current_sig) = sig {
+                if let Ok(cache) = TRANSCRIPT_CACHE.lock() {
+                    if cache.get(&transcript_path).copied() == Some(current_sig) {
+                        result.conversations_skipped += 1;
+                        continue;
+                    }
+                }
+            }
+
             let mut last_offset: usize = 0;
             let mut total_tokens: u64 = 0;
-            if let Ok(mut stmt) = conn.prepare("SELECT last_line_offset, total_tokens_found FROM brain_scan_progress WHERE conversation_id = ?1") {
+            if let Ok(mut stmt) = conn.prepare_cached("SELECT last_line_offset, total_tokens_found FROM brain_scan_progress WHERE conversation_id = ?1") {
                 if let Ok(mut rows) = stmt.query(params![name]) {
                     if let Ok(Some(row)) = rows.next() {
                         let offset: i64 = row.get(0).unwrap_or(0);
@@ -466,6 +504,12 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
                         let tokens: i64 = row.get(1).unwrap_or(0);
                         total_tokens = tokens.max(0) as u64;
                     }
+                }
+            }
+
+            if let Some(current_sig) = sig {
+                if let Ok(mut cache) = TRANSCRIPT_CACHE.lock() {
+                    cache.insert(transcript_path.clone(), current_sig);
                 }
             }
 
@@ -661,12 +705,17 @@ pub fn scan_brain_conversations() -> Result<BrainScanResult, String> {
     Ok(result)
 }
 
-/// Start background real-time watcher polling every 3s
+/// Start background real-time watcher (5s normal, 30s in lite mode)
 pub fn start_live_watcher(app_handle: Option<tauri::AppHandle>) {
     tauri::async_runtime::spawn(async move {
-        tracing::info!("[LiveBrainWatcher] Started background transcript monitor (3s cycle)...");
+        let cycle_secs = if crate::constants::is_lite_mode() { 30 } else { 5 };
+        tracing::info!(
+            "[LiveBrainWatcher] Started background transcript monitor ({}s cycle{})...",
+            cycle_secs,
+            if crate::constants::is_lite_mode() { ", lite mode" } else { "" }
+        );
         loop {
-            tokio::time::sleep(tokio::time::Duration::from_secs(3)).await;
+            tokio::time::sleep(tokio::time::Duration::from_secs(cycle_secs)).await;
 
             let scan_res = tokio::task::spawn_blocking(|| scan_brain_conversations()).await;
 

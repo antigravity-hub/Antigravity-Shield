@@ -624,10 +624,16 @@ impl TokenManager {
         tracing::info!("Rate limit auto-cleanup and proactive token refresh task started (interval: 15s)");
     }
 
-    /// 从主应用account目录加载所有account
+    /// Load all account profiles from the data directory's `accounts/` folder.
+    /// Auto-creates the directory on first run so fresh/empty setups start cleanly.
     pub async fn load_accounts(&self) -> Result<usize, String> {
-        let accounts_dir = std::fs::canonicalize(self.data_dir.join("accounts"))
-            .map_err(|e| format!("account目录不存在或none效: {}", e))?;
+        let raw_accounts_dir = self.data_dir.join("accounts");
+        if !raw_accounts_dir.exists() {
+            std::fs::create_dir_all(&raw_accounts_dir)
+                .map_err(|e| format!("Failed to create accounts directory: {}", e))?;
+        }
+        let accounts_dir = std::fs::canonicalize(&raw_accounts_dir)
+            .map_err(|e| format!("Invalid or inaccessible accounts directory: {}", e))?;
 
         // Reload should reflect current on-disk state (accounts can be added/removed/disabled).
         self.tokens.clear();
@@ -639,15 +645,15 @@ impl TokenManager {
             *last_used = None;
         }
 
-        let entries =
-            std::fs::read_dir(&accounts_dir).map_err(|e| format!("读取account目录failed: {}", e))?;
+        let entries = std::fs::read_dir(&accounts_dir)
+            .map_err(|e| format!("Failed to read accounts directory: {}", e))?;
 
         let mut count = 0;
 
         for entry in entries {
             let entry = entry.map_err(|e| {
                 self.sync_image_scheduler_accounts();
-                format!("读取目录项failed: {}", e)
+                format!("Failed to read accounts directory entry: {}", e)
             })?;
             let path = entry.path();
 

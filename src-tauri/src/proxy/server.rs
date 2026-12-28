@@ -802,6 +802,7 @@ impl AxumServer {
                 "/accounts/:accountId/device-versions/:versionId",
                 delete(admin_delete_device_version),
             )
+            .route("/accounts/import", post(admin_import_bulk_accounts))
             .route("/accounts/import/v1", post(admin_import_v1_accounts))
             .route("/accounts/import/db", post(admin_import_from_db))
             .route("/accounts/import/db-custom", post(admin_import_custom_db))
@@ -1067,10 +1068,10 @@ impl AxumServer {
             .layer(DefaultBodyLimit::max(max_body_size)) // 放宽 body 大小限制
             .with_state(state.clone());
 
-        // 静态文件托管 (用于 Headless/Docker 模式)
+        // Static file hosting for Headless/Docker/Web UI mode (no WebKitGTK required)
         let dist_path = std::env::var("ABV_DIST_PATH").unwrap_or_else(|_| "dist".to_string());
         let app = if std::path::Path::new(&dist_path).exists() {
-            tracing::info!("正在托管静态资源: {}", dist_path);
+            tracing::info!("Serving Web UI static assets from: {}", dist_path);
             app.fallback_service(tower_http::services::ServeDir::new(&dist_path).fallback(
                 tower_http::services::ServeFile::new(format!("{}/index.html", dist_path)),
             ))
@@ -3552,6 +3553,72 @@ async fn admin_open_folder() -> Result<impl IntoResponse, (StatusCode, Json<Erro
 }
 
 // --- Import Handlers ---
+
+#[derive(Deserialize)]
+struct BulkImportAccountItem {
+    email: String,
+    refresh_token: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BulkImportRequestPayload {
+    List(Vec<BulkImportAccountItem>),
+    Wrapped { accounts: Vec<BulkImportAccountItem> },
+}
+
+async fn admin_import_bulk_accounts(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkImportRequestPayload>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let items = match payload {
+        BulkImportRequestPayload::List(v) => v,
+        BulkImportRequestPayload::Wrapped { accounts } => accounts,
+    };
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = Vec::new();
+
+    for item in items {
+        let email = item.email.trim().to_string();
+        let refresh_token = item.refresh_token.trim().to_string();
+        if email.is_empty() || refresh_token.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let token = crate::models::TokenData::new(
+            item.access_token.unwrap_or_default(),
+            refresh_token,
+            0,
+            Some(email.clone()),
+            item.project_id,
+            None,
+            false,
+            None,
+        );
+        match crate::modules::account::upsert_account(email.clone(), item.name, token) {
+            Ok(_) => imported += 1,
+            Err(e) => {
+                skipped += 1;
+                errors.push(format!("{}: {}", email, e));
+            }
+        }
+    }
+
+    let _ = state.token_manager.load_accounts().await;
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "imported": imported,
+        "skipped": skipped,
+        "errors": errors,
+    })))
+}
 
 async fn admin_import_v1_accounts(
     State(state): State<AppState>,

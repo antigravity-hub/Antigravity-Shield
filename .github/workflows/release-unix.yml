@@ -329,6 +329,11 @@ jobs:
           name: build-log-linux
           path: tauri-build-linux.log
 
+      - name: Build shield-daemon (Linux x64)
+        shell: bash
+        run: |
+          cargo build --release --manifest-path src-tauri/Cargo.toml --bin shield-daemon
+
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -337,6 +342,7 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/updater/*.tar.gz*
+            src-tauri/target/release/shield-daemon
           if-no-files-found: warn
 
   # --------------------------------------------------------------------------
@@ -493,6 +499,11 @@ jobs:
           name: build-log-linux-arm64
           path: tauri-build-linux-arm64.log
 
+      - name: Build shield-daemon (Linux ARM64)
+        shell: bash
+        run: |
+          cargo build --release --manifest-path src-tauri/Cargo.toml --bin shield-daemon
+
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -501,6 +512,7 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/updater/*.tar.gz*
+            src-tauri/target/release/shield-daemon
           if-no-files-found: warn
 
   # --------------------------------------------------------------------------

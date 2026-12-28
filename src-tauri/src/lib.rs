@@ -202,9 +202,12 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     windows_api::disable_efficiency_mode();
 
-    // Check for headless mode
+    // Check for headless and lite modes
     let args: Vec<String> = std::env::args().collect();
     let is_headless = args.iter().any(|arg| arg == "--headless");
+    if args.iter().any(|arg| arg == "--lite" || arg == "--low-power") {
+        constants::set_lite_mode(true);
+    }
 
     // Increase file descriptor limit (macOS only)
     #[cfg(target_os = "macos")]
@@ -472,14 +475,17 @@ pub fn run() {
                 }
             }
 
-            // 立即启动管理service器 (8045)，以便 Web 端能访问
+            // Start management/proxy server (8045) so Web UI and API are reachable
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                // Self-heal IDE isolation patch on startup (handles Antigravity IDE auto-updates) + reap stale hub_*.json every 30s
+                // Self-heal IDE isolation patch on startup (skipped in --lite mode) + reap stale hub_*.json
+                let reaper_secs = if constants::is_lite_mode() { 120 } else { 30 };
                 tauri::async_runtime::spawn(async move {
-                    let _ = modules::integration::ensure_ide_isolated_app_data_dir();
+                    if !constants::is_lite_mode() {
+                        let _ = modules::integration::ensure_ide_isolated_app_data_dir();
+                    }
                     modules::integration::cleanup_all_stale_hub_discovery_files();
-                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(reaper_secs));
                     interval.tick().await;
                     loop {
                         interval.tick().await;

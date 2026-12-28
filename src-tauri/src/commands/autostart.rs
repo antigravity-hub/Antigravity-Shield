@@ -83,7 +83,7 @@ pub fn set_system_autostart(app: &tauri::AppHandle, enable: bool) -> Result<(), 
     if enable {
         manager
             .enable()
-            .map_err(|e| format!("enabled自动启动failed: {}", e))?;
+            .map_err(|e| format!("Failed to enable autostart: {}", e))?;
 
         #[cfg(target_os = "windows")]
         {
@@ -91,25 +91,25 @@ pub fn set_system_autostart(app: &tauri::AppHandle, enable: bool) -> Result<(), 
             fix_windows_autostart_quotes();
         }
 
-        crate::modules::logger::log_info("已enabled系统开机自动启动并同步注册表批准status与引号转义");
+        crate::modules::logger::log_info("System autostart enabled and registry state synchronized");
     } else {
         match manager.disable() {
             Ok(_) => {
                 #[cfg(target_os = "windows")]
                 sync_windows_startup_approved(false);
 
-                crate::modules::logger::log_info("已disabled开机自动启动");
+                crate::modules::logger::log_info("System autostart disabled");
             }
             Err(e) => {
                 let err_msg = e.to_string();
-                // 在 Windows 上，如果注册表项不存在，disable() 会return "系统找不到指定的文件" (os error 2)
+                // On Windows, if the registry key does not exist, disable() returns os error 2.
                 if err_msg.contains("os error 2") || err_msg.contains("找不到指定的文件") {
                     #[cfg(target_os = "windows")]
                     sync_windows_startup_approved(false);
 
-                    crate::modules::logger::log_info("开机自启项已不存在，视为disabledsuccess");
+                    crate::modules::logger::log_info("System autostart entry already absent; treated as disabled");
                 } else {
-                    return Err(format!("disabled自动启动failed: {}", e));
+                    return Err(format!("Failed to disable autostart: {}", e));
                 }
             }
         }

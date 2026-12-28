@@ -21,8 +21,8 @@ pub struct AppConfig {
     pub antigravity_ide_executable: Option<String>, // [NEW] Manually specified Antigravity IDE executable path
     pub antigravity_cli_executable: Option<String>, // [NEW] Manually specified Antigravity CLI (agy) path
     pub antigravity_args: Option<Vec<String>>,      // [NEW] Antigravity startup arguments
-    #[serde(default = "default_true")]
-    pub auto_launch: bool,     // Launch on startup (Default: true in v6.0.0)
+    #[serde(default = "default_false")]
+    pub auto_launch: bool,     // Launch on startup (Opt-in, default: false)
     #[serde(default = "default_sidebar")]
     pub navigation_layout: Option<String>, // Navigation layout mode (sidebar vs topbar)
     #[serde(default)]
@@ -61,6 +61,10 @@ fn default_switch_threshold() -> u32 {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_false() -> bool {
+    false
 }
 
 fn default_overlay_position() -> String {
@@ -226,7 +230,7 @@ impl AppConfig {
             antigravity_ide_executable: None,
             antigravity_cli_executable: None,
             antigravity_args: None,
-            auto_launch: true,
+            auto_launch: false,
             navigation_layout: Some("sidebar".to_string()),
             scheduled_warmup: ScheduledWarmupConfig::default(),
             quota_protection: QuotaProtectionConfig::default(),
